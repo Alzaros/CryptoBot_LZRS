@@ -35,6 +35,12 @@ class StrategyConfig(BaseModel):
     #    habituel, en pariant que sa hausse va continuer.
     mode: Literal["reversion", "momentum"] = "reversion"
 
+    # Fréquence des décisions (heures). 24 = une fois par jour, à la clôture
+    # quotidienne (minuit UTC). Entre deux décisions, le bot ne fait rien...
+    # sauf le garde-fou de perte max, vérifié à chaque bougie (30 min).
+    # Décider moins souvent évite de réagir au "bruit" des prix.
+    decision_every_hours: float = Field(0.5, gt=0)
+
     # Durée minimale (heures) entre deux sauts, pour éviter de brûler des frais.
     min_hold_hours: float = Field(2, ge=0)
 

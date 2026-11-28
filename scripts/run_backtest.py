@@ -36,6 +36,9 @@ def main() -> None:
     p.add_argument("--safe-ema", type=float, help="market_ema_hours (ex. 1200 = 50 jours)")
     p.add_argument("--scope", choices=["basket", "coin"], help="safe_scope : refuge global ou par crypto")
     p.add_argument("--direct", help="paires directes, ex. BTC (SOL/BTC, XRP/BTC...) ; 'none' pour aucune")
+    p.add_argument("--every", type=float, help="decision_every_hours (ex. 24 = une décision par jour)")
+    p.add_argument("--exit", type=float, help="safe_exit_below (ex. 0.03)")
+    p.add_argument("--reenter", type=float, help="safe_reenter_above (ex. -0.01 = revenir 1 %% au-dessus de la tendance)")
     p.add_argument("--no-fees", action="store_true", help="frais et glissement à 0 (pour voir le résultat brut)")
     p.add_argument("--coins", help="panier, ex. BTC,ETH,SOL")
     args = p.parse_args()
@@ -59,6 +62,12 @@ def main() -> None:
         cfg.strategy.safe_scope = args.scope
     if args.direct:
         cfg.costs.direct_pairs = [] if args.direct == "none" else [c.strip().upper() for c in args.direct.split(",")]
+    if args.every is not None:
+        cfg.strategy.decision_every_hours = args.every
+    if args.exit is not None:
+        cfg.strategy.safe_exit_below = args.exit
+    if args.reenter is not None:
+        cfg.strategy.safe_reenter_above = args.reenter
     if args.no_fees:
         cfg.costs.fee_rate = cfg.costs.slippage = 0.0
     if args.coins:

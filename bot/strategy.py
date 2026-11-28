@@ -77,7 +77,7 @@ class JumpStrategy:
     # ------------------------------------------------------------------
     # Mise à jour des indicateurs
     # ------------------------------------------------------------------
-    def on_bar(self, closes: np.ndarray) -> None:
+    def on_bar(self, closes: np.ndarray, bar_open_time=None) -> None:
         """À appeler une fois par bougie CLÔTURÉE, avec les prix de clôture
         de toutes les cryptos du panier (dans l'ordre de cfg.coins)."""
         logp = np.log(np.asarray(closes, dtype=float))
@@ -88,6 +88,13 @@ class JumpStrategy:
             self.ema_short += self.alpha_short * (logp - self.ema_short)
             self.ema_long += self.alpha_long * (logp - self.ema_long)
         self.bars_seen += 1
+        # Est-ce une bougie de décision ? On regarde l'heure de CLÔTURE de la bougie.
+        every = self.cfg.strategy.decision_every_hours
+        if bar_open_time is None or every <= self.cfg.bar_hours:
+            self.is_decision_bar = True
+        else:
+            close_ts = bar_open_time.timestamp() + self.cfg.bar_hours * 3600
+            self.is_decision_bar = round(close_ts) % round(every * 3600) == 0
         self._logp = logp
 
     @property
@@ -108,6 +115,8 @@ class JumpStrategy:
 
         if self.ema_short is None or not self.ready:
             return Decision(holding, f"échauffement des indicateurs ({self.bars_seen}/{self.warmup_bars})")
+        if not getattr(self, "is_decision_bar", True):
+            return Decision(holding, "pas une heure de décision")
 
         dev = self._logp - self.ema_short  # écart de chaque crypto à son prix habituel
         self.last_dev = dev

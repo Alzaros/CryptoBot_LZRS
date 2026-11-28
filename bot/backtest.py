@@ -125,7 +125,7 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
         if t == len(c) - 1 or halted_at is not None:
             continue  # dernière bougie, ou bot arrêté : plus d'ordres
 
-        strat.on_bar(c[t])
+        strat.on_bar(c[t], times[t])
         bars_since_trade += 1
 
         # Garde-fou : trop de pertes depuis le plus haut -> tout en EUR et arrêt.

@@ -185,3 +185,11 @@ def test_direct_pair_jump_costs_one_order():
     assert any(t.side == "swap" for t in results[True].trades)
     assert not any(t.side == "swap" for t in results[False].trades)
     assert results[True].equity.iloc[-1] > results[False].equity.iloc[-1]
+
+
+def test_daily_decisions_only_at_midnight_close():
+    cfg = make_cfg(decision_every_hours=24)
+    rows = [[100, 100, 100]] * 60 + [[100, 50, 100]] * 30
+    r = run_backtest(cfg, frame(rows), frame(rows))
+    # Les ordres sont exécutés à l'ouverture qui suit une clôture de minuit -> à 00:00.
+    assert r.trades and all(t.time.hour == 0 for t in r.trades)
