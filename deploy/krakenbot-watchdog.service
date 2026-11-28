@@ -1,0 +1,9 @@
+# Runs the watchdog once (triggered every 15 minutes by krakenbot-watchdog.timer).
+[Unit]
+Description=KrakenBot watchdog check
+
+[Service]
+Type=oneshot
+User=usr-alban
+WorkingDirectory=/home/usr-alban/KrakenBot
+ExecStart=/home/usr-alban/KrakenBot/.venv/bin/python -m bot.watchdog

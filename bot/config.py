@@ -77,6 +77,11 @@ class EnsembleConfig(BaseModel):
     rebalance_threshold: float = Field(0.15, gt=0, le=1)
     # Decision frequency (hours). The drawdown guard is still checked every bar.
     decision_every_hours: float = Field(4, gt=0)
+    # BTC filter for altcoins: only hold non-BTC coins when BTC's own trend
+    # score is at least btc_filter_min_score (altcoins usually fall harder
+    # than BTC). Off by default: enable only after a backtest confirms it.
+    btc_filter: bool = False
+    btc_filter_min_score: float = Field(0.5, ge=0, le=1)
 
 
 class RotationConfig(BaseModel):
@@ -121,6 +126,10 @@ class CostConfig(BaseModel):
     direct_pairs: list[str] = []
     # Slippage on those direct pairs (less liquid than EUR pairs).
     direct_slippage: float = Field(0.002, ge=0, lt=0.05)
+    # Live trading only: try a post-only limit order first (maker fee, about
+    # 0.25% instead of 0.40%), fall back to a market order after this many
+    # seconds. 0 = always market orders.
+    limit_order_wait_s: int = Field(120, ge=0)
 
 
 class BacktestConfig(BaseModel):

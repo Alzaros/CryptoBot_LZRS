@@ -49,7 +49,10 @@ bot/
   live.py                live bot: run / status / pause / resume
   broker.py              paper broker (simulated orders, saved portfolio)
   market.py              live Kraken prices (public API)
-  notifier.py            Telegram notifications
+  notifier.py            Telegram notifications and commands
+  dashboard.py           read-only web dashboard (127.0.0.1 only)
+  watchdog.py            alerts when the bot stops responding
+  kraken_broker.py       REAL Kraken orders (prepared, not enabled yet)
   backtest.py            replays a strategy over history
   data.py                price download and loading
   synthetic.py           made-up prices for tests
@@ -62,7 +65,9 @@ scripts/
   sweep_ensemble.py      robust search: ensemble strategy
   sweep_rotation.py      robust search: rotation strategy (+ per-parameter analysis)
 deploy/
-  krakenbot.service      systemd unit
+  krakenbot.service      systemd unit for the bot
+  krakenbot-dashboard.service
+  krakenbot-watchdog.service / .timer
 tests/                   automated tests (python -m pytest)
 ```
 
@@ -137,3 +142,47 @@ python -m bot.live resume           # trading restarts at the next cycle
 
 `python -m bot.live pause` (without `--to-eur`) stops trading but keeps the
 positions. `resume` also clears a pause triggered by the drawdown guard.
+
+### Telegram commands
+
+Only your `TELEGRAM_CHAT_ID` can use them; anyone else is ignored.
+
+| Command | Effect |
+|---|---|
+| `/status` | portfolio and positions |
+| `/report` | performance over 7 days and since start, vs holding BTC |
+| `/pause` | stop trading, keep positions |
+| `/pause_eur` | stop trading and sell everything to EUR |
+| `/resume` | trade again (also after a drawdown-guard pause) |
+
+A daily summary is sent at midnight UTC, and a weekly report every Monday.
+
+### Dashboard
+
+```bash
+sudo cp deploy/krakenbot-dashboard.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-dashboard
+# from your computer:
+ssh -L 8080:localhost:8080 usr-alban@<your-vps>    # then open http://localhost:8080
+```
+
+The dashboard only listens on 127.0.0.1, so it is not exposed to the internet.
+
+### Watchdog
+
+```bash
+sudo cp deploy/krakenbot-watchdog.service deploy/krakenbot-watchdog.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-watchdog.timer
+```
+
+Every 15 minutes it checks that the bot completed a cycle recently (75 min max)
+and alerts on Telegram otherwise, then again when it recovers.
+
+## Preparing live trading (not enabled)
+
+- `bot/kraken_broker.py`: post-only limit orders (maker fee) with a market
+  fallback after `costs.limit_order_wait_s`, Kraken precision and minimum sizes.
+- `ensemble.btc_filter` (off): altcoins only when BTC's own trend is up.
+  Compare before enabling:
+  `python -m scripts.run_backtest --no-guard --yearly` vs the same with `--btc-filter`.
+- `bot.live` refuses `MODE=live` until paper trading has been validated.

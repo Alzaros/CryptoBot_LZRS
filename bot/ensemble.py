@@ -84,8 +84,16 @@ class EnsembleStrategy:
             scale = np.clip(e.target_vol / np.maximum(ann_vol, 1e-9), 0, 1)
 
         w = score * scale / n
+        note = ""
+        if e.btc_filter and "BTC" in coins:
+            b = coins.index("BTC")
+            if score[b] < e.btc_filter_min_score:
+                alts = np.arange(n) != b
+                if w[alts].any():
+                    note = f" | BTC filter: altcoins off (BTC score {score[b]:.0%})"
+                w[alts] = 0.0
         parts = [f"{c} {s:.0%}" + (f"x{k:.2f}" if e.target_vol else "") for c, s, k in zip(coins, score, scale)]
-        return w, "trend: " + ", ".join(parts)
+        return w, "trend: " + ", ".join(parts) + note
 
 
 def needs_rebalance(target: np.ndarray, current: np.ndarray, threshold: float) -> bool:

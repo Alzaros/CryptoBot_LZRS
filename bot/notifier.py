@@ -12,6 +12,7 @@ import logging
 import os
 import urllib.error
 import urllib.request
+import time
 
 log = logging.getLogger("krakenbot")
 
@@ -44,3 +45,71 @@ class Notifier:
         except Exception as e:  # noqa: BLE001 - a notification must never crash the bot
             log.warning("Could not reach Telegram (%s)", type(e).__name__)
         return False
+
+
+class TelegramCommands:
+    """Listen for commands sent to the bot on Telegram (long polling).
+
+    Only messages from the configured TELEGRAM_CHAT_ID are accepted: anyone
+    else writing to the bot is ignored (and logged without content).
+    `handlers` maps a command ("/status") to a function returning the reply text.
+    """
+
+    def __init__(self, notifier: Notifier, handlers: dict, poll_timeout: int = 30):
+        self.n = notifier
+        self.handlers = handlers
+        self.poll_timeout = poll_timeout
+        self.offset: int | None = None
+
+    def _call(self, method: str, params: dict) -> dict:
+        body = json.dumps(params).encode()
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{self.n.token}/{method}",
+            data=body,
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=self.poll_timeout + 10) as resp:
+            return json.loads(resp.read())
+
+    def handle_update(self, update: dict) -> str | None:
+        """Process one Telegram update. Returns the reply sent (for tests)."""
+        msg = update.get("message") or {}
+        chat_id = str((msg.get("chat") or {}).get("id", ""))
+        text = (msg.get("text") or "").strip()
+        if not text.startswith("/"):
+            return None
+        if chat_id != str(self.n.chat_id):
+            log.warning("Ignored a Telegram command from an unknown chat")
+            return None
+        cmd = text.split()[0].split("@")[0].lower()
+        handler = self.handlers.get(cmd) or self.handlers.get("/help")
+        try:
+            reply = handler()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Telegram command %s failed", cmd)
+            reply = f"⚠️ {cmd} failed ({type(e).__name__})"
+        self.n.send(reply)
+        return reply
+
+    def poll_once(self) -> None:
+        params = {"timeout": self.poll_timeout, "allowed_updates": ["message"]}
+        if self.offset is None:
+            # First call: skip commands sent while the bot was down.
+            res = self._call("getUpdates", {"offset": -1, "timeout": 0})
+            results = res.get("result", [])
+            self.offset = results[-1]["update_id"] + 1 if results else 0
+            return
+        params["offset"] = self.offset
+        for update in self._call("getUpdates", params).get("result", []):
+            self.offset = update["update_id"] + 1
+            self.handle_update(update)
+
+    def run_forever(self) -> None:
+        if not self.n.enabled:
+            return
+        while True:
+            try:
+                self.poll_once()
+            except Exception as e:  # noqa: BLE001 - network hiccups: wait and retry
+                log.warning("Telegram polling error (%s)", type(e).__name__)
+                time.sleep(30)

@@ -121,3 +121,76 @@ def test_load_env_does_not_override_existing(tmp_path, monkeypatch):
 
 def test_notifier_without_token_does_not_send():
     assert Notifier(token="", chat_id="").send("hello") is False
+
+
+# --- Telegram commands, reports ---------------------------------------------
+from bot.notifier import TelegramCommands
+
+
+class RecordingNotifier(Notifier):
+    def __init__(self):
+        super().__init__(token="t", chat_id="42")
+        self.sent = []
+
+    def send(self, text):
+        self.sent.append(text)
+        return True
+
+
+def _update(chat_id, text):
+    return {"update_id": 1, "message": {"chat": {"id": chat_id}, "text": text}}
+
+
+def test_telegram_commands_only_from_owner(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    n = RecordingNotifier()
+    cmds = TelegramCommands(n, bot.telegram_handlers())
+    assert cmds.handle_update(_update(999, "/pause")) is None  # stranger: ignored
+    assert not bot.control.read().get("paused")
+    assert "Paused" in cmds.handle_update(_update(42, "/pause_eur"))
+    assert bot.control.read() == {"paused": True, "to_eur": True, "reason": "manual (telegram)"}
+    assert "Resumed" in cmds.handle_update(_update(42, "/resume"))
+    assert "Commands" in cmds.handle_update(_update(42, "/whatever"))
+
+
+def test_weekly_report_and_history(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    for _ in range(20):
+        bot.market.advance()
+        bot.step()
+    h = bot.history.load()
+    assert len(h) == 20 and h["btc"].notna().all()
+    report = bot.weekly_report(h.index[-1])
+    assert "hold BTC" in report and "bot" in report
+    assert bot.heartbeat.exists()
+
+
+# --- Watchdog and dashboard ---------------------------------------------------
+from bot import dashboard, watchdog
+
+
+def test_watchdog_alerts_once_and_recovers(tmp_path):
+    n = RecordingNotifier()
+    now = pd.Timestamp("2026-01-01 12:00", tz="UTC")
+    assert watchdog.check(tmp_path, n, now=now) == "no_heartbeat"
+    (tmp_path / "heartbeat").write_text((now - pd.Timedelta(minutes=10)).isoformat())
+    assert watchdog.check(tmp_path, n, now=now) == "ok"
+    later = now + pd.Timedelta(hours=2)
+    assert watchdog.check(tmp_path, n, now=later) == "alert"
+    assert watchdog.check(tmp_path, n, now=later) == "still_down"
+    (tmp_path / "heartbeat").write_text(later.isoformat())
+    assert watchdog.check(tmp_path, n, now=later) == "recovered"
+    assert len(n.sent) == 2
+
+
+def test_dashboard_renders(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    for _ in range(5):
+        bot.market.advance()
+        bot.step()
+    import shutil
+    shutil.copy(tmp_path / "paper.json", tmp_path / "paper_portfolio.json")
+    page = dashboard.render(tmp_path)
+    assert "<svg" in page and "Positions" in page and "buy" in page

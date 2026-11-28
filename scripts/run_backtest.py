@@ -48,6 +48,7 @@ def main() -> None:
     p.add_argument("--horizons", help="ensemble: lengths in days, e.g. 20,50,100,200")
     p.add_argument("--thr", type=float, help="ensemble/rotation: rebalance threshold, e.g. 0.2")
     p.add_argument("--buffer", type=float, help="ensemble: margin above the average, e.g. 0.02")
+    p.add_argument("--btc-filter", action="store_true", help="ensemble: altcoins only when BTC's trend is up")
     # "rotation" strategy
     p.add_argument("--top", type=int, help="rotation: number of coins held")
     p.add_argument("--lookbacks", help="rotation: momentum lengths in days, e.g. 30,90")
@@ -94,6 +95,8 @@ def main() -> None:
         e.rebalance_threshold = r.rebalance_threshold = args.thr
     if args.buffer is not None:
         e.buffer = args.buffer
+    if args.btc_filter:
+        e.btc_filter = True
     if args.top is not None:
         r.top_n = args.top
     if args.lookbacks:

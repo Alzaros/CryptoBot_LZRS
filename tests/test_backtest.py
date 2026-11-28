@@ -254,3 +254,14 @@ def test_rotation_backtest_switches_leader():
     r = run_backtest_weights(rot_cfg(), df, df)
     bought = [t.coin for t in r.trades if t.side == "buy"]
     assert "ETH" in bought and "SOL" in bought
+
+
+def test_ensemble_btc_filter_blocks_altcoins_when_btc_is_weak():
+    from bot.ensemble import EnsembleStrategy
+
+    cfg = ens_cfg(btc_filter=True)
+    s = EnsembleStrategy(cfg)
+    for i in range(10):
+        s.on_bar(np.array([100.0 * 0.98 ** i, 100.0 * 1.03 ** i, 100.0 * 1.03 ** i]))  # BTC down, alts up
+    w, reason = s.target_weights()
+    assert w.sum() == 0 and "BTC filter" in reason

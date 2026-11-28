@@ -1,0 +1,72 @@
+"""KrakenBroker tests against a fake exchange (no network, no real orders)."""
+
+import numpy as np
+import pandas as pd
+
+from bot.config import Config
+from bot.kraken_broker import KrakenBroker
+
+
+class FakeExchange:
+    def __init__(self, limit_fills: bool):
+        self.limit_fills = limit_fills
+        self.orders, self.created = {}, []
+        self.balance = {"EUR": 200.0, "BTC": 0.0}
+
+    def load_markets(self):
+        return {}
+
+    def market(self, sym):
+        return {"limits": {"amount": {"min": 0.0001}}}
+
+    def amount_to_precision(self, sym, qty):
+        return f"{qty:.8f}"
+
+    def fetch_balance(self):
+        return {"total": dict(self.balance)}
+
+    def fetch_order_book(self, sym, limit=5):
+        return {"bids": [[49990.0, 1]], "asks": [[50010.0, 1]]}
+
+    def create_order(self, sym, type_, side, qty, price=None, params=None):
+        oid = str(len(self.orders))
+        px = price or 50000.0
+        done = type_ == "market" or self.limit_fills
+        self.orders[oid] = {"id": oid, "status": "closed" if done else "open", "filled": qty if done else 0.0,
+                            "cost": qty * px if done else 0.0, "fee": {"cost": qty * px * (0.0025 if type_ == "limit" else 0.004)}}
+        self.created.append((type_, side, float(qty), params))
+        return self.orders[oid]
+
+    def fetch_order(self, oid, sym):
+        return self.orders[oid]
+
+    def cancel_order(self, oid, sym):
+        self.orders[oid]["status"] = "canceled"
+
+
+def make(limit_fills):
+    cfg = Config(coins=["BTC"], costs={"limit_order_wait_s": 1})
+    ex = FakeExchange(limit_fills)
+    return KrakenBroker(cfg, ex, sleep=lambda s: None, poll_s=0), ex
+
+
+def test_limit_order_filled_as_maker():
+    broker, ex = make(limit_fills=True)
+    fills = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC"))
+    assert [c[0] for c in ex.created] == ["limit"]
+    assert ex.created[0][3] == {"postOnly": True}
+    assert fills[0].side == "buy" and fills[0].price == 49990.0
+
+
+def test_unfilled_limit_falls_back_to_market():
+    broker, ex = make(limit_fills=False)
+    fills = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC"))
+    assert [c[0] for c in ex.created] == ["limit", "market"]
+    assert fills and fills[0].qty > 0
+
+
+def test_order_below_minimum_is_skipped():
+    broker, ex = make(limit_fills=True)
+    ex.balance = {"EUR": 1.0, "BTC": 0.0}  # 1 EUR buys less than the 0.0001 BTC minimum
+    assert broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC")) == []
+    assert ex.created == []

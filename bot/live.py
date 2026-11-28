@@ -94,6 +94,18 @@ class Control:
     def __init__(self, path: Path):
         self.path = path
 
+    def pause(self, to_eur: bool, reason: str = "manual") -> str:
+        self.write(paused=True, to_eur=to_eur, reason=reason)
+        if to_eur:
+            return "⏸️ Paused. Positions will be sold to EUR at the next cycle (max 30 min)."
+        return "⏸️ Paused. Positions are kept. Resume with /resume."
+
+    def resume(self) -> str:
+        was = self.read()
+        # After a drawdown-guard pause, restart the peak from the current value.
+        self.write(paused=False, reset_peak=bool(was.get("reason") == "drawdown guard"))
+        return "▶️ Resumed: trading restarts at the next cycle."
+
     def read(self) -> dict:
         if self.path.exists():
             return json.loads(self.path.read_text())
@@ -102,6 +114,27 @@ class Control:
     def write(self, **values) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(values, indent=2))
+
+
+class EquityHistory:
+    """Portfolio value after each cycle (used by reports and the dashboard)."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def append(self, time_: pd.Timestamp, value: float, btc_price: float | None) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        new = not self.path.exists()
+        with open(self.path, "a") as f:
+            if new:
+                f.write("time,value,btc\n")
+            f.write(f"{time_.isoformat()},{value:.4f},{'' if btc_price is None else f'{btc_price:.2f}'}\n")
+
+    def load(self) -> pd.DataFrame:
+        if not self.path.exists():
+            return pd.DataFrame(columns=["value", "btc"])
+        df = pd.read_csv(self.path, parse_dates=["time"]).set_index("time")
+        return df[~df.index.duplicated(keep="last")]
 
 
 # ----------------------------------------------------------------------
@@ -120,6 +153,8 @@ class Bot:
         self.broker = broker
         self.notify = notifier
         self.control = Control(Path(state_dir) / "control.json")
+        self.history = EquityHistory(Path(state_dir) / "equity.csv")
+        self.heartbeat = Path(state_dir) / "heartbeat"
         self.strategy = StrategyAdapter(cfg)
         self.last_bar: pd.Timestamp | None = None
         self.prices: dict[str, float] = {}
@@ -159,6 +194,12 @@ class Bot:
             self.strategy.on_bar(row.to_numpy(), ts, self.cfg.bar_hours)
         self.last_bar = bars.index[-1]
         self.prices = bars.iloc[-1].to_dict()
+        fills = self._decide(now)
+        self._after_cycle(now)
+        return fills
+
+    def _decide(self, now: pd.Timestamp) -> list:
+        coins = self.cfg.coins
         p = self.broker.p
         value = self.broker.value(self.prices)
         ctl = self.control.read()
@@ -183,7 +224,7 @@ class Bot:
             self.control.write(paused=True, to_eur=True, reason="drawdown guard")
             self.notify.send(
                 f"🛑 Drawdown guard: portfolio {value:.2f} EUR, {value / p.peak - 1:.1%} below its peak.\n"
-                "Everything sold to EUR, bot paused. Resume with: python -m bot.live resume"
+                "Everything sold to EUR, bot paused. Resume with /resume (Telegram) or: python -m bot.live resume"
             )
             return fills
 
@@ -196,10 +237,46 @@ class Bot:
                 fills = self._trade(target, reason, now)
 
         self.broker.save()
-        if (self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)).hour == 0 and \
-                (self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)).minute == 0:
-            self.notify.send(self.status_text())
         return fills
+
+    def _after_cycle(self, now: pd.Timestamp) -> None:
+        """Equity history, heartbeat, daily summary and weekly report."""
+        value = self.broker.value(self.prices)
+        bar_close = self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
+        self.history.append(bar_close, value, self.prices.get("BTC"))
+        self.heartbeat.write_text(now.isoformat())
+        (self.heartbeat.parent / "last_prices.json").write_text(
+            json.dumps({"time": bar_close.isoformat(), "prices": self.prices}))
+        if bar_close.hour == 0 and bar_close.minute == 0:
+            self.notify.send(self.status_text())
+            if bar_close.dayofweek == 0:  # Monday 00:00 UTC
+                self.notify.send(self.weekly_report(bar_close))
+
+    def weekly_report(self, at: pd.Timestamp) -> str:
+        """Performance over the last 7 days and since start, vs holding BTC."""
+        h = self.history.load()
+        if len(h) < 2:
+            return "📅 Weekly report: not enough history yet."
+        last = h.iloc[-1]
+        week = h[h.index <= at - pd.Timedelta(days=7)]
+        ref = week.iloc[-1] if len(week) else h.iloc[0]
+        first = h.iloc[0]
+        lines = [f"📅 Weekly report [PAPER] - {last['value']:.2f} EUR"]
+
+        def line(label, a, b):
+            bot_ret = b["value"] / a["value"] - 1
+            txt = f"{label}: bot {bot_ret:+.1%}"
+            if pd.notna(a.get("btc")) and pd.notna(b.get("btc")):
+                btc_ret = b["btc"] / a["btc"] - 1
+                txt += f" | hold BTC {btc_ret:+.1%} | gap {bot_ret - btc_ret:+.1%}"
+            return txt
+
+        lines.append(line("Last 7 days", ref, last))
+        lines.append(line(f"Since {h.index[0]:%Y-%m-%d}", first, last))
+        dd = (h["value"] / h["value"].cummax() - 1).min()
+        n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= at - pd.Timedelta(days=7))
+        lines.append(f"Max drawdown so far {dd:+.1%} | orders this week: {n_orders}")
+        return "\n".join(lines)
 
     def _trade(self, target: np.ndarray, reason: str, now: pd.Timestamp) -> list:
         fills = self.broker.rebalance(target, self.prices, reason, now, self._min_amounts)
@@ -228,8 +305,29 @@ class Bot:
         return "\n".join(lines)
 
     # --- Main loop ---------------------------------------------------------------
+    def telegram_handlers(self) -> dict:
+        now = lambda: pd.Timestamp.now(tz="UTC")
+        help_text = ("Commands:\n/status - portfolio and positions\n/report - performance vs holding BTC\n"
+                     "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to EUR\n"
+                     "/resume - trade again\n/help - this message")
+        return {
+            "/status": self.status_text,
+            "/report": lambda: self.weekly_report(now()),
+            "/pause": lambda: self.control.pause(False, "manual (telegram)"),
+            "/pause_eur": lambda: self.control.pause(True, "manual (telegram)"),
+            "/resume": self.control.resume,
+            "/help": lambda: help_text,
+            "/start": lambda: help_text,
+        }
+
     def run_forever(self) -> None:
+        import threading
+
+        from bot.notifier import TelegramCommands
+
         self.warmup()
+        commands = TelegramCommands(self.notify, self.telegram_handlers())
+        threading.Thread(target=commands.run_forever, daemon=True, name="telegram").start()
         self.notify.send(f"🤖 KrakenBot started [PAPER], strategy '{self.cfg.strategy_type}' "
                          f"on {', '.join(self.cfg.coins)}\n" + self.status_text())
         last_error_alert = 0.0
@@ -290,14 +388,10 @@ def main() -> None:
     control = Control(Path("state") / "control.json")
 
     if args.command == "pause":
-        control.write(paused=True, to_eur=args.to_eur, reason="manual")
-        print("Paused." + (" Positions will be sold to EUR at the next cycle (max 30 min)." if args.to_eur else
-                           " Positions are kept. Resume with: python -m bot.live resume"))
+        print(control.pause(args.to_eur))
         return
     if args.command == "resume":
-        was = control.read()
-        control.write(paused=False, reset_peak=bool(was.get("reason") == "drawdown guard"))
-        print("Resumed: trading restarts at the next cycle.")
+        print(control.resume())
         return
 
     mode = os.getenv("MODE", "paper").lower()
