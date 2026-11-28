@@ -1,0 +1,124 @@
+"""Tests de la stratégie et du backtest. Aucun accès réseau.
+
+Lancer : python -m pytest
+"""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from bot.backtest import run_backtest
+from bot.config import Config, timeframe_to_hours
+from bot.strategy import CASH, JumpStrategy
+from bot.synthetic import synthetic_prices
+
+COINS = ["BTC", "ETH", "SOL"]
+
+
+def make_cfg(**strategy) -> Config:
+    base = {"ratio_ema_hours": 2, "jump_margin": 0.0, "min_hold_hours": 0, "safe_mode": False}
+    base.update(strategy)
+    return Config(coins=COINS, timeframe="1h", strategy=base, costs={"fee_rate": 0.0, "slippage": 0.0})
+
+
+def frame(rows) -> pd.DataFrame:
+    idx = pd.date_range("2024-01-01", periods=len(rows), freq="1h", tz="UTC")
+    return pd.DataFrame(rows, idx, COINS, dtype=float)
+
+
+# --- Config ---------------------------------------------------------------
+def test_timeframe_conversion():
+    assert timeframe_to_hours("30m") == 0.5
+    assert timeframe_to_hours("4h") == 4
+    with pytest.raises(ValueError):
+        timeframe_to_hours("3x")
+
+
+def test_config_rejects_single_coin():
+    with pytest.raises(ValueError):
+        Config(coins=["BTC"])
+
+
+# --- Stratégie ------------------------------------------------------------
+def test_buys_cheapest_coin_from_cash():
+    s = JumpStrategy(make_cfg())
+    for _ in range(5):
+        s.on_bar(np.array([100.0, 100.0, 100.0]))
+    s.on_bar(np.array([100.0, 100.0, 90.0]))  # SOL chute -> la moins chère
+    assert s.decide(CASH, np.inf).target == 2
+
+
+def test_jumps_only_when_advantage_beats_costs():
+    cfg = make_cfg(jump_margin=0.05)
+    s = JumpStrategy(cfg)
+    for _ in range(5):
+        s.on_bar(np.array([100.0, 100.0, 100.0]))
+    s.on_bar(np.array([100.0, 98.0, 100.0]))  # ETH 2 % moins chère : pas assez
+    assert s.decide(0, np.inf).target == 0
+    s.on_bar(np.array([100.0, 80.0, 100.0]))  # ETH beaucoup moins chère : saut
+    assert s.decide(0, np.inf).target == 1
+
+
+def test_min_hold_blocks_jump():
+    s = JumpStrategy(make_cfg(min_hold_hours=3))
+    for _ in range(5):
+        s.on_bar(np.array([100.0, 100.0, 100.0]))
+    s.on_bar(np.array([100.0, 50.0, 100.0]))
+    assert s.decide(0, bars_since_trade=1).target == 0
+    assert s.decide(0, bars_since_trade=3).target == 1
+
+
+def test_safe_mode_goes_to_cash_on_crash():
+    cfg = make_cfg(safe_mode=True, market_ema_hours=10, safe_exit_below=0.05)
+    s = JumpStrategy(cfg)
+    for _ in range(12):
+        s.on_bar(np.array([100.0, 100.0, 100.0]))
+    s.on_bar(np.array([70.0, 70.0, 70.0]))
+    d = s.decide(0, np.inf)
+    assert d.target is CASH and "refuge" in d.reason
+
+
+# --- Backtest -------------------------------------------------------------
+def test_flat_prices_without_fees_keep_capital():
+    rows = [[100, 50, 10]] * 50
+    r = run_backtest(make_cfg(), frame(rows), frame(rows))
+    assert r.equity.iloc[-1] == pytest.approx(200)
+
+
+def test_fees_are_charged():
+    rows = [[100, 50, 10]] * 50
+    cfg = make_cfg()
+    cfg.costs.fee_rate = 0.01
+    r = run_backtest(cfg, frame(rows), frame(rows))
+    assert len(r.trades) == 1  # un seul achat initial
+    assert r.equity.iloc[-1] == pytest.approx(200 * 0.99)
+
+
+def test_orders_fill_at_next_open_not_current_close():
+    """Pas de triche : la décision prise à la clôture t s'exécute à l'ouverture t+1."""
+    closes = frame([[100, 100, 100]] * 5 + [[100, 100, 50]] + [[100, 100, 60]] * 5)
+    opens = closes.shift(1).fillna(closes.iloc[0])
+    opens.iloc[6, 2] = 55  # ouverture de la bougie suivante différente de la clôture
+    r = run_backtest(make_cfg(), opens, closes)
+    sol_buys = [t for t in r.trades if t.coin == "SOL" and t.side == "buy"]
+    assert sol_buys and sol_buys[0].price == 55
+    assert sol_buys[0].time == closes.index[6]
+
+
+def test_kill_switch_halts_bot():
+    cfg = make_cfg()
+    cfg.risk.max_drawdown = 0.2
+    rows = [[100, 100, 100]] * 5 + [[50, 50, 50]] * 5 + [[200, 200, 200]] * 5
+    r = run_backtest(cfg, frame(rows), frame(rows))
+    assert r.halted_at is not None
+    assert r.trades[-1].side == "sell"
+    assert r.equity.iloc[-1] < 200  # n'a pas profité de la remontée : bot arrêté
+
+
+def test_synthetic_run_smoke():
+    cfg = Config(coins=COINS)
+    o, c = synthetic_prices(COINS, days=60)
+    r = run_backtest(cfg, o, c)
+    assert len(r.equity) == len(c)
+    assert "Garder du BTC" in r.benchmarks
+    assert np.isfinite(r.equity).all()

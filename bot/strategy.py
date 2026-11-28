@@ -1,0 +1,145 @@
+"""
+Stratégie de saut entre cryptos ("coin jumping").
+
+L'idée en une phrase : on détient toujours UNE crypto du panier (ou des EUR en
+mode refuge), et on saute vers une autre crypto quand celle-ci est devenue
+nettement "bon marché" par rapport à celle qu'on détient.
+
+Comment on mesure "bon marché" :
+  Pour chaque crypto, on calcule une moyenne mobile (EMA) de son prix. On
+  regarde ensuite l'écart entre le prix actuel et cette moyenne :
+      ecart = log(prix) - moyenne(log(prix))
+  Un écart de +0.03 veut dire "environ 3 % au-dessus de son prix habituel".
+
+  Si on détient la crypto H et qu'une crypto C a un écart bien plus bas,
+  alors C est bon marché PAR RAPPORT à H. On vend H, on achète C. Si ensuite
+  les prix reviennent vers leur moyenne (ce qui arrive souvent entre cryptos
+  qui bougent ensemble), on récupère plus de valeur.
+
+  On ne saute que si l'avantage dépasse les frais (deux ordres : H -> EUR -> C)
+  plus une marge de sécurité.
+
+Ce module ne parle jamais à Kraken : il reçoit des prix et rend une décision.
+Le MÊME code sert au backtest et au bot en direct, pour que les résultats du
+backtest correspondent vraiment à ce que fera le bot.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from bot.config import Config
+
+# Valeur spéciale pour "on détient des EUR, pas de crypto".
+CASH = None
+
+
+@dataclass
+class Decision:
+    target: int | None  # indice de la crypto à détenir, ou CASH (None) pour les EUR
+    reason: str  # explication lisible (envoyée sur Telegram)
+
+
+class JumpStrategy:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        s = cfg.strategy
+        if s.safe_reenter_above >= s.safe_exit_below:
+            raise ValueError("safe_reenter_above doit être plus petit que safe_exit_below")
+
+        # Conversion des durées en nombre de bougies.
+        bars = lambda hours: max(1.0, hours / cfg.bar_hours)
+        self.short_bars = bars(s.ratio_ema_hours)
+        self.long_bars = bars(s.market_ema_hours)
+        self.min_hold_bars = s.min_hold_hours / cfg.bar_hours
+
+        # Coefficients de lissage des moyennes exponentielles.
+        self.alpha_short = 2 / (self.short_bars + 1)
+        self.alpha_long = 2 / (self.long_bars + 1)
+
+        # Nombre de bougies à voir avant de faire confiance aux moyennes.
+        longest = max(self.short_bars, self.long_bars if s.safe_mode else 0)
+        self.warmup_bars = int(longest)
+
+        # Coût d'un ordre (frais + glissement), en fraction.
+        self.cost_per_order = cfg.costs.fee_rate + cfg.costs.slippage
+
+        # État interne (mis à jour à chaque bougie).
+        self.ema_short: np.ndarray | None = None
+        self.ema_long: np.ndarray | None = None
+        self.bars_seen = 0
+        self.in_safe_mode = False
+        self.last_dev: np.ndarray | None = None  # écarts de la dernière bougie (pour les logs)
+
+    # ------------------------------------------------------------------
+    # Mise à jour des indicateurs
+    # ------------------------------------------------------------------
+    def on_bar(self, closes: np.ndarray) -> None:
+        """À appeler une fois par bougie CLÔTURÉE, avec les prix de clôture
+        de toutes les cryptos du panier (dans l'ordre de cfg.coins)."""
+        logp = np.log(np.asarray(closes, dtype=float))
+        if self.ema_short is None:
+            self.ema_short = logp.copy()
+            self.ema_long = logp.copy()
+        else:
+            self.ema_short += self.alpha_short * (logp - self.ema_short)
+            self.ema_long += self.alpha_long * (logp - self.ema_long)
+        self.bars_seen += 1
+        self._logp = logp
+
+    @property
+    def ready(self) -> bool:
+        return self.bars_seen >= self.warmup_bars
+
+    # ------------------------------------------------------------------
+    # Décision
+    # ------------------------------------------------------------------
+    def decide(self, holding: int | None, bars_since_trade: float) -> Decision:
+        """Que faut-il détenir maintenant ?
+
+        holding          : ce qu'on détient (indice de crypto, ou CASH)
+        bars_since_trade : bougies écoulées depuis le dernier ordre
+        """
+        coins = self.cfg.coins
+        s = self.cfg.strategy
+
+        if self.ema_short is None or not self.ready:
+            return Decision(holding, f"échauffement des indicateurs ({self.bars_seen}/{self.warmup_bars})")
+
+        dev = self._logp - self.ema_short  # écart de chaque crypto à son prix habituel
+        self.last_dev = dev
+
+        # --- 1. Mode refuge : tout le marché chute ? -------------------
+        if s.safe_mode:
+            market_dev = float(np.mean(self._logp - self.ema_long))
+            if not self.in_safe_mode and market_dev < -s.safe_exit_below:
+                self.in_safe_mode = True
+            elif self.in_safe_mode and market_dev > -s.safe_reenter_above:
+                self.in_safe_mode = False
+            if self.in_safe_mode:
+                return Decision(CASH, f"mode refuge : marché {market_dev:+.1%} sous sa tendance longue")
+
+        # --- 2. En EUR : acheter la crypto la plus bon marché ----------
+        if holding is CASH:
+            best = int(np.argmin(dev))
+            return Decision(best, f"entrée sur {coins[best]} (écart {dev[best]:+.1%}, la moins chère du panier)")
+
+        # --- 3. Trop tôt depuis le dernier saut ? ----------------------
+        if bars_since_trade < self.min_hold_bars:
+            return Decision(holding, "délai minimum entre deux sauts")
+
+        # --- 4. Chercher un meilleur candidat --------------------------
+        # avantage[c] > 0 : la crypto c est moins chère que celle qu'on détient.
+        advantage = dev[holding] - dev
+        advantage[holding] = -np.inf
+        best = int(np.argmax(advantage))
+        jump_cost = 2 * self.cost_per_order  # vente + achat
+        needed = jump_cost + s.jump_margin
+
+        if advantage[best] > needed:
+            return Decision(
+                best,
+                f"saut {coins[holding]} -> {coins[best]} : avantage {advantage[best]:.2%} "
+                f"> seuil {needed:.2%}",
+            )
+        return Decision(holding, f"on garde {coins[holding]} (meilleur avantage {advantage[best]:.2%} < {needed:.2%})")

@@ -1,0 +1,10 @@
+# Calcul
+numpy>=1.26
+pandas>=2.2
+# Configuration
+pydantic>=2.7
+pyyaml>=6.0
+# Accès à Kraken (bot en direct + téléchargement Kraken)
+ccxt>=4.3
+# Tests
+pytest>=8.0

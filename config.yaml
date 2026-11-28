@@ -1,0 +1,27 @@
+# Réglages du bot. Les secrets (clés API, Telegram) vont dans .env, pas ici.
+
+# Panier de cryptos entre lesquelles le bot saute.
+# Toutes doivent exister en paire EUR sur Kraken.
+coins: [BTC, ETH, SOL, XRP, ADA, DOT, LINK, LTC]
+quote: EUR
+timeframe: 30m          # une décision toutes les 30 minutes
+
+strategy:
+  ratio_ema_hours: 72   # "prix habituel" = moyenne des 3 derniers jours
+  jump_margin: 0.01     # avantage minimum de 1 % EN PLUS des frais pour sauter
+  min_hold_hours: 2     # au moins 2 h entre deux sauts
+
+  safe_mode: true       # repasser en EUR si tout le marché chute
+  market_ema_hours: 240 # tendance longue = moyenne sur 10 jours
+  safe_exit_below: 0.05 # refuge si le marché est 5 % sous sa tendance
+  safe_reenter_above: 0.0 # retour quand il repasse au-dessus de sa tendance
+
+risk:
+  max_drawdown: 0.30    # -30 % depuis le plus haut : tout en EUR et arrêt du bot
+
+costs:
+  fee_rate: 0.004       # 0,40 % par ordre (frais Kraken "taker", petit volume)
+  slippage: 0.001       # 0,10 % d'écart de prix estimé par ordre
+
+backtest:
+  initial_capital: 200

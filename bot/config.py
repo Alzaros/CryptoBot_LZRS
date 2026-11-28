@@ -1,0 +1,103 @@
+"""
+Configuration du bot.
+
+Tous les réglages vivent dans un fichier YAML (config.yaml). Ce module le lit
+et vérifie chaque valeur grâce à pydantic : une faute de frappe ou une valeur
+absurde provoque une erreur claire au démarrage, plutôt qu'un bug silencieux.
+
+Les secrets (clés Kraken, token Telegram) ne sont PAS ici : ils restent dans
+le fichier .env, qui n'est jamais commité.
+"""
+
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+
+
+class StrategyConfig(BaseModel):
+    """Réglages de la stratégie de saut entre cryptos."""
+
+    # Durée (en heures) de la moyenne mobile qui sert de "prix normal" à chaque
+    # crypto. Une crypto au-dessus de sa moyenne est "chère", en dessous "bon marché".
+    ratio_ema_hours: float = Field(72, gt=0)
+
+    # Avantage minimum (en plus des frais) pour accepter un saut.
+    # 0.01 = la crypto visée doit être au moins 1 % plus "bon marché" que celle
+    # qu'on détient, une fois les frais payés.
+    jump_margin: float = Field(0.01, ge=0)
+
+    # Durée minimale (heures) entre deux sauts, pour éviter de brûler des frais.
+    min_hold_hours: float = Field(2, ge=0)
+
+    # --- Mode refuge : repasser en EUR quand tout le marché chute ---
+    safe_mode: bool = True
+    # Moyenne longue (heures) utilisée pour juger la tendance du marché.
+    market_ema_hours: float = Field(240, gt=0)
+    # On passe en EUR si le marché est en moyenne X % sous sa moyenne longue...
+    safe_exit_below: float = Field(0.05, gt=0)
+    # ... et on revient quand il repasse au-dessus de -Y % (Y < X : hystérésis,
+    # pour ne pas faire des allers-retours en boucle autour du seuil).
+    safe_reenter_above: float = Field(0.0)
+
+
+class RiskConfig(BaseModel):
+    """Garde-fous."""
+
+    # Si le portefeuille perd ce pourcentage depuis son plus haut, le bot vend
+    # tout en EUR et s'arrête. 0.30 = -30 %.
+    max_drawdown: float = Field(0.30, gt=0, lt=1)
+
+
+class CostConfig(BaseModel):
+    """Coûts de transaction (par ordre)."""
+
+    # Frais Kraken par ordre. 0.004 = 0,40 % (taker, petit volume).
+    fee_rate: float = Field(0.004, ge=0, lt=0.05)
+    # Écart estimé entre le prix vu et le prix obtenu. 0.001 = 0,10 %.
+    slippage: float = Field(0.001, ge=0, lt=0.05)
+
+
+class BacktestConfig(BaseModel):
+    initial_capital: float = Field(200, gt=0)
+
+
+class Config(BaseModel):
+    """Configuration complète."""
+
+    coins: list[str]
+    quote: str = "EUR"
+    timeframe: str = "30m"
+    strategy: StrategyConfig = StrategyConfig()
+    risk: RiskConfig = RiskConfig()
+    costs: CostConfig = CostConfig()
+    backtest: BacktestConfig = BacktestConfig()
+
+    @field_validator("coins")
+    @classmethod
+    def _at_least_two(cls, v: list[str]) -> list[str]:
+        if len(v) < 2:
+            raise ValueError("il faut au moins 2 cryptos pour pouvoir sauter de l'une à l'autre")
+        if len(set(v)) != len(v):
+            raise ValueError("une crypto est listée deux fois")
+        return [c.upper() for c in v]
+
+    @property
+    def bar_hours(self) -> float:
+        """Durée d'une bougie en heures (ex. '30m' -> 0.5)."""
+        return timeframe_to_hours(self.timeframe)
+
+
+def timeframe_to_hours(tf: str) -> float:
+    units = {"m": 1 / 60, "h": 1, "d": 24}
+    try:
+        return float(tf[:-1]) * units[tf[-1]]
+    except (KeyError, ValueError):
+        raise ValueError(f"timeframe inconnu : {tf!r} (exemples valides : 30m, 1h, 4h, 1d)")
+
+
+def load_config(path: str | Path = "config.yaml") -> Config:
+    """Lit et valide le fichier de configuration."""
+    with open(path, encoding="utf-8") as f:
+        raw = yaml.safe_load(f) or {}
+    return Config(**raw)
