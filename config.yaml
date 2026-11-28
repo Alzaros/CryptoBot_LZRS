@@ -8,8 +8,8 @@ timeframe: 30m          # une décision toutes les 30 minutes
 
 strategy:
   ratio_ema_hours: 72   # "prix habituel" = moyenne des 3 derniers jours
-  jump_margin: 0.01     # avantage minimum de 1 % EN PLUS des frais pour sauter
-  min_hold_hours: 2     # au moins 2 h entre deux sauts
+  jump_margin: 0.03     # prudent : avantage minimum de 3 % EN PLUS des frais (~1 %) pour sauter
+  min_hold_hours: 12    # au moins 12 h entre deux sauts
 
   safe_mode: true       # repasser en EUR si tout le marché chute
   market_ema_hours: 240 # tendance longue = moyenne sur 10 jours
