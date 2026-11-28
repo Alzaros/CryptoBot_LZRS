@@ -40,6 +40,11 @@ class StrategyConfig(BaseModel):
 
     # --- Mode refuge : repasser en EUR quand tout le marché chute ---
     safe_mode: bool = True
+    # Portée du mode refuge :
+    #  - "basket" : on regarde la moyenne de tout le panier ; s'il chute, tout en EUR.
+    #  - "coin"   : chaque crypto a son propre feu vert / feu rouge selon SA tendance.
+    #    On ne détient qu'une crypto au feu vert ; aucune au vert -> EUR.
+    safe_scope: Literal["basket", "coin"] = "basket"
     # Moyenne longue (heures) utilisée pour juger la tendance du marché.
     market_ema_hours: float = Field(240, gt=0)
     # On passe en EUR si le marché est en moyenne X % sous sa moyenne longue...
@@ -84,8 +89,8 @@ class Config(BaseModel):
     @field_validator("coins")
     @classmethod
     def _at_least_two(cls, v: list[str]) -> list[str]:
-        if len(v) < 2:
-            raise ValueError("il faut au moins 2 cryptos pour pouvoir sauter de l'une à l'autre")
+        if len(v) < 1:
+            raise ValueError("il faut au moins une crypto")
         if len(set(v)) != len(v):
             raise ValueError("une crypto est listée deux fois")
         return [c.upper() for c in v]

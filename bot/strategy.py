@@ -69,6 +69,7 @@ class JumpStrategy:
         self.ema_long: np.ndarray | None = None
         self.bars_seen = 0
         self.in_safe_mode = False
+        self.uptrend: np.ndarray | None = None  # feu vert par crypto (safe_scope="coin")
         self.last_dev: np.ndarray | None = None  # écarts de la dernière bougie (pour les logs)
 
     # ------------------------------------------------------------------
@@ -109,23 +110,42 @@ class JumpStrategy:
         dev = self._logp - self.ema_short  # écart de chaque crypto à son prix habituel
         self.last_dev = dev
 
-        # --- 1. Mode refuge : tout le marché chute ? -------------------
-        if s.safe_mode:
-            market_dev = float(np.mean(self._logp - self.ema_long))
-            if not self.in_safe_mode and market_dev < -s.safe_exit_below:
-                self.in_safe_mode = True
-            elif self.in_safe_mode and market_dev > -s.safe_reenter_above:
-                self.in_safe_mode = False
-            if self.in_safe_mode:
-                return Decision(CASH, f"mode refuge : marché {market_dev:+.1%} sous sa tendance longue")
-
-        # --- 2. En EUR : acheter la crypto la plus bon marché ----------
         # Attrait de chaque crypto selon le mode choisi :
         #  reversion -> plus elle est sous son prix habituel, plus elle attire
         #  momentum  -> plus elle est au-dessus, plus elle attire
         appeal = -dev if s.mode == "reversion" else dev
         label = "la moins chère" if s.mode == "reversion" else "la plus forte"
+        eligible = np.ones(len(coins), dtype=bool)  # cryptos qu'on a le droit de détenir
 
+        # --- 1. Mode refuge ---------------------------------------------
+        if s.safe_mode:
+            long_dev = self._logp - self.ema_long  # écart de chaque crypto à sa tendance longue
+            if s.safe_scope == "basket":
+                market_dev = float(np.mean(long_dev))
+                if not self.in_safe_mode and market_dev < -s.safe_exit_below:
+                    self.in_safe_mode = True
+                elif self.in_safe_mode and market_dev > -s.safe_reenter_above:
+                    self.in_safe_mode = False
+                if self.in_safe_mode:
+                    return Decision(CASH, f"mode refuge : marché {market_dev:+.1%} sous sa tendance longue")
+            else:
+                # Feu vert / rouge par crypto, avec hystérésis.
+                if self.uptrend is None:
+                    self.uptrend = long_dev > -s.safe_reenter_above
+                self.uptrend = np.where(
+                    self.uptrend, long_dev >= -s.safe_exit_below, long_dev > -s.safe_reenter_above
+                )
+                eligible = self.uptrend.copy()
+                if not eligible.any():
+                    return Decision(CASH, "mode refuge : aucune crypto en tendance haussière")
+                if holding is not CASH and not eligible[holding]:
+                    return Decision(
+                        CASH, f"mode refuge : {coins[holding]} {long_dev[holding]:+.1%} sous sa tendance longue"
+                    )
+
+        appeal = np.where(eligible, appeal, -np.inf)
+
+        # --- 2. En EUR : acheter la crypto la plus attirante ---------------
         if holding is CASH:
             best = int(np.argmax(appeal))
             return Decision(best, f"entrée sur {coins[best]} (écart {dev[best]:+.1%}, {label} du panier)")
@@ -138,6 +158,8 @@ class JumpStrategy:
         # avantage[c] > 0 : la crypto c est plus attirante que celle qu'on détient.
         advantage = appeal - appeal[holding]
         advantage[holding] = -np.inf
+        if not np.isfinite(advantage).any():  # aucun autre candidat
+            return Decision(holding, f"on garde {coins[holding]} (pas d'autre candidat)")
         best = int(np.argmax(advantage))
         jump_cost = 2 * self.cost_per_order  # vente + achat
         needed = jump_cost + s.jump_margin

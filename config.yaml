@@ -1,20 +1,26 @@
 # Réglages du bot. Les secrets (clés API, Telegram) vont dans .env, pas ici.
+#
+# Version "lente" retenue après les backtests 2022-2026 : les sauts rapides
+# entre cryptos se faisaient manger par les frais. Ici on suit la crypto la
+# plus forte sur un mois, au plus un saut par semaine, et chaque crypto doit
+# être en tendance haussière (sinon EUR). Protection vérifiée toutes les 30 min.
 
-# Panier de cryptos entre lesquelles le bot saute.
-# Toutes doivent exister en paire EUR sur Kraken.
-coins: [BTC, ETH, SOL, XRP, ADA, DOT, LINK, LTC]
+# Panier de cryptos. Toutes doivent exister en paire EUR sur Kraken.
+coins: [BTC, ETH]
 quote: EUR
-timeframe: 30m          # une décision toutes les 30 minutes
+timeframe: 30m          # vérification toutes les 30 minutes
 
 strategy:
-  ratio_ema_hours: 72   # "prix habituel" = moyenne des 3 derniers jours
-  jump_margin: 0.03     # prudent : avantage minimum de 3 % EN PLUS des frais (~1 %) pour sauter
-  min_hold_hours: 12    # au moins 12 h entre deux sauts
+  mode: momentum        # momentum = suivre la plus forte ; reversion = acheter la plus en baisse
+  ratio_ema_hours: 720  # force mesurée sur ~1 mois
+  jump_margin: 0.10     # saut seulement si l'autre crypto est 10 % plus forte (en plus des frais)
+  min_hold_hours: 168   # au plus un saut par semaine
 
-  safe_mode: true       # repasser en EUR si tout le marché chute
-  market_ema_hours: 240 # tendance longue = moyenne sur 10 jours
-  safe_exit_below: 0.05 # refuge si le marché est 5 % sous sa tendance
-  safe_reenter_above: 0.0 # retour quand il repasse au-dessus de sa tendance
+  safe_mode: true       # refuge en EUR quand la tendance est baissière
+  safe_scope: coin      # coin = feu vert/rouge par crypto ; basket = moyenne du panier
+  market_ema_hours: 1200 # tendance de fond = moyenne sur 50 jours
+  safe_exit_below: 0.05 # feu rouge si la crypto passe 5 % sous sa tendance
+  safe_reenter_above: 0.0 # feu vert quand elle repasse au-dessus
 
 risk:
   max_drawdown: 0.30    # -30 % depuis le plus haut : tout en EUR et arrêt du bot

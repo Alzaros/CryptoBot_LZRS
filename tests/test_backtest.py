@@ -34,9 +34,11 @@ def test_timeframe_conversion():
         timeframe_to_hours("3x")
 
 
-def test_config_rejects_single_coin():
+def test_config_rejects_bad_coin_lists():
     with pytest.raises(ValueError):
-        Config(coins=["BTC"])
+        Config(coins=[])
+    with pytest.raises(ValueError):
+        Config(coins=["BTC", "BTC"])
 
 
 # --- Stratégie ------------------------------------------------------------
@@ -146,3 +148,25 @@ def test_jumps_respect_min_hold():
     buys = [t.time for t in r.trades if t.side == "buy"]
     gaps = [(b - a).total_seconds() / 3600 for a, b in zip(buys, buys[1:])]
     assert gaps and min(gaps) >= 12
+
+
+def test_coin_scope_refuge_sells_falling_coin_and_keeps_others_eligible():
+    cfg = make_cfg(mode="momentum", safe_mode=True, safe_scope="coin", market_ema_hours=10,
+                   safe_exit_below=0.05, safe_reenter_above=0.0)
+    s = JumpStrategy(cfg)
+    for _ in range(12):
+        s.on_bar(np.array([100.0, 100.0, 100.0]))
+    s.on_bar(np.array([70.0, 101.0, 100.0]))  # BTC s'effondre seule
+    assert s.decide(0, 0).target is CASH  # on lâche BTC même pendant le délai minimum
+    assert s.decide(CASH, np.inf).target == 1  # ETH, au vert et la plus forte
+
+
+def test_single_coin_trend_follower():
+    cfg = Config(coins=["BTC"], timeframe="1h", costs={"fee_rate": 0, "slippage": 0},
+                 strategy={"mode": "momentum", "safe_scope": "coin", "market_ema_hours": 10,
+                           "ratio_ema_hours": 2, "safe_exit_below": 0.05, "safe_reenter_above": 0.0})
+    idx = pd.date_range("2024-01-01", periods=40, freq="1h", tz="UTC")
+    prices = [100] * 12 + [110] * 8 + [60] * 20  # hausse puis krach
+    df = pd.DataFrame({"BTC": prices}, index=idx, dtype=float)
+    r = run_backtest(cfg, df, df)
+    assert [t.side for t in r.trades][-1] == "sell"  # sorti en EUR pendant le krach
