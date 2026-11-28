@@ -1,0 +1,26 @@
+# systemd service for KrakenBot.
+# Install (adjust User and paths if your user or folder differ):
+#   sudo cp deploy/krakenbot.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now krakenbot
+# Logs:    journalctl -u krakenbot -f     (or tail -f logs/bot.log)
+# Stop:    sudo systemctl stop krakenbot
+
+[Unit]
+Description=KrakenBot (paper trading)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=usr-alban
+WorkingDirectory=/home/usr-alban/KrakenBot
+ExecStart=/home/usr-alban/KrakenBot/.venv/bin/python -m bot.live run
+Restart=on-failure
+RestartSec=60
+# Basic hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,123 @@
+"""Live (paper) bot tests with a fake market. No network, no Telegram."""
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from bot.broker import PaperBroker
+from bot.config import Config
+from bot.live import Bot, Control, load_env
+from bot.notifier import Notifier
+
+COINS = ["BTC", "ETH"]
+
+
+class FakeMarket:
+    """Serves 30-minute bars up to a movable 'now'."""
+
+    def __init__(self, closes: pd.DataFrame):
+        self.all = closes
+        self.now_idx = len(closes) // 2
+
+    def closed_bars(self, coin, timeframe, limit=720):
+        s = self.all[coin].iloc[: self.now_idx]
+        if timeframe == "1d":
+            s = s.resample("1D").last()
+            s = s.iloc[:-1]  # today's daily bar is not closed yet
+        df = pd.DataFrame({"close": s})
+        return df.iloc[-limit:]
+
+    def min_amount(self, coin):
+        return 0.0
+
+    def advance(self, n=1):
+        self.now_idx += n
+
+
+def make_prices(path):
+    idx = pd.date_range("2024-01-01", periods=len(path), freq="30min", tz="UTC")
+    return pd.DataFrame({"BTC": path, "ETH": np.array(path) * 0.05}, index=idx)
+
+
+def make_bot(tmp_path, closes, **risk):
+    cfg = Config(coins=COINS, strategy_type="ensemble",
+                 ensemble={"horizons_days": [1, 2], "decision_every_hours": 0.5, "rebalance_threshold": 0.1},
+                 risk=risk or {"max_drawdown": 0.3})
+    broker = PaperBroker(cfg, tmp_path / "paper.json")
+    bot = Bot(cfg, FakeMarket(closes), broker, Notifier(token="", chat_id=""), state_dir=tmp_path)
+    return bot
+
+
+def test_warmup_then_buys_in_uptrend(tmp_path):
+    path = [100 * 1.001 ** i for i in range(48 * 10)]  # steady uptrend over 10 days
+    bot = make_bot(tmp_path, make_prices(path))
+    bot.warmup()
+    assert bot.strategy.ready
+    bot.market.advance()
+    fills = bot.step()
+    assert fills and all(f.side == "buy" for f in fills)
+    assert bot.broker.p.cash < 200
+
+
+def test_no_new_bar_means_no_action(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    assert bot.step() == []  # nothing new since warmup
+
+
+def test_pause_to_eur_sells_everything_and_resume(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    bot.market.advance()
+    bot.step()
+    assert sum(bot.broker.p.qty.values()) > 0
+    bot.control.write(paused=True, to_eur=True, reason="manual")
+    bot.market.advance()
+    bot.step()
+    assert all(q == 0 for q in bot.broker.p.qty.values())
+    bot.market.advance()
+    assert bot.step() == []  # paused: no trading
+    bot.control.write(paused=False)
+    bot.market.advance()
+    assert bot.step()  # trading again
+
+
+def test_drawdown_guard_sells_and_pauses(tmp_path):
+    up = [100 * 1.001 ** i for i in range(300)]
+    crash = [up[-1] * 0.5] * 180
+    bot = make_bot(tmp_path, make_prices(up + crash), max_drawdown=0.2)
+    bot.market.now_idx = 290
+    bot.warmup()
+    bot.market.advance()
+    bot.step()
+    assert sum(bot.broker.p.qty.values()) > 0
+    bot.market.now_idx = 305  # into the crash
+    bot.step()
+    assert all(q == 0 for q in bot.broker.p.qty.values())
+    assert bot.control.read()["reason"] == "drawdown guard"
+
+
+def test_portfolio_survives_restart(tmp_path):
+    closes = make_prices([100 * 1.001 ** i for i in range(480)])
+    bot = make_bot(tmp_path, closes)
+    bot.warmup()
+    bot.market.advance()
+    bot.step()
+    qty = dict(bot.broker.p.qty)
+    bot2 = make_bot(tmp_path, closes)
+    assert bot2.broker.p.qty == pytest.approx(qty)
+
+
+def test_load_env_does_not_override_existing(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("FOO_TEST=from_file\nBAR_TEST='quoted'  # comment\n# ignored\n")
+    monkeypatch.setenv("FOO_TEST", "from_env")
+    monkeypatch.delenv("BAR_TEST", raising=False)
+    load_env(str(env))
+    import os
+    assert os.environ["FOO_TEST"] == "from_env"
+    assert os.environ["BAR_TEST"] == "quoted"
+
+
+def test_notifier_without_token_does_not_send():
+    assert Notifier(token="", chat_id="").send("hello") is False

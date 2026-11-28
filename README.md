@@ -11,9 +11,10 @@ around **honest backtesting** before any live trading.
 - [x] Strategies + honest backtest (fees, slippage, fill at the next bar)
 - [x] Robust settings search (two separate periods, ranked by the worse one)
 - [x] Price history download (public data, no key)
-- [ ] Paper trading bot (simulated orders on live Kraken prices) + Telegram
-- [ ] Maintenance mode (pause / resume, optionally move to EUR)
-- [ ] systemd deployment on the VPS
+- [x] Paper trading bot (simulated orders on live Kraken prices) + Telegram
+- [x] Maintenance mode (pause / resume, optionally move to EUR)
+- [x] systemd service for the VPS
+- [ ] 4-6 weeks of paper trading observation
 - [ ] Live trading (only after an explicit go)
 
 ## What we learned from the backtests (2022-2026)
@@ -45,6 +46,10 @@ bot/
   strategy.py            "jump" strategy
   ensemble.py            "ensemble" strategy
   rotation.py            "rotation" strategy
+  live.py                live bot: run / status / pause / resume
+  broker.py              paper broker (simulated orders, saved portfolio)
+  market.py              live Kraken prices (public API)
+  notifier.py            Telegram notifications
   backtest.py            replays a strategy over history
   data.py                price download and loading
   synthetic.py           made-up prices for tests
@@ -56,6 +61,8 @@ scripts/
   sweep_trend.py         robust search: all-or-nothing trend following
   sweep_ensemble.py      robust search: ensemble strategy
   sweep_rotation.py      robust search: rotation strategy (+ per-parameter analysis)
+deploy/
+  krakenbot.service      systemd unit
 tests/                   automated tests (python -m pytest)
 ```
 
@@ -94,3 +101,39 @@ representative.
 
 Every result is compared with **holding BTC** and **holding the basket**. A
 strategy that doesn't beat them isn't worth paying fees for.
+
+## Running the paper bot
+
+```bash
+python -m bot.live run         # foreground, Ctrl+C to stop (good for a first try)
+python -m bot.live status      # portfolio, weights, P&L
+```
+
+As a service (starts on boot, restarts on failure):
+
+```bash
+sudo cp deploy/krakenbot.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now krakenbot
+journalctl -u krakenbot -f
+```
+
+The bot checks prices every 30 minutes, applies the drawdown guard each time,
+and takes strategy decisions at the configured frequency (daily at midnight
+UTC with the current config). Telegram gets: startup, every order, guard
+alerts, errors (at most one per hour) and a daily summary.
+
+### Maintenance (VPS updates, reboots)
+
+Positions are saved on disk (and, in live mode, held on Kraken), so a reboot
+loses nothing: indicators are rebuilt from Kraken history at startup.
+If you prefer to be flat during maintenance:
+
+```bash
+python -m bot.live pause --to-eur   # sells everything at the next cycle (max 30 min)
+sudo apt update && sudo apt upgrade && sudo reboot
+python -m bot.live resume           # trading restarts at the next cycle
+```
+
+`python -m bot.live pause` (without `--to-eur`) stops trading but keeps the
+positions. `resume` also clears a pause triggered by the drawdown guard.
