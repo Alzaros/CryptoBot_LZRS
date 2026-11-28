@@ -53,6 +53,12 @@ class BacktestResult:
         lines.append(f"Période : {start:%Y-%m-%d} -> {end:%Y-%m-%d}")
         lines.append(f"Capital : {self.equity.iloc[0]:.2f} -> {self.equity.iloc[-1]:.2f}")
         lines.append(f"Ordres passés : {len(self.trades)}  |  temps passé en EUR : {self.cash_share:.0%}")
+        kinds = {}
+        for t in self.trades:
+            k = t.reason.split(" :")[0].split(" ")[0]  # "saut", "mode", "entrée", "garde-fou"
+            kinds[k] = kinds.get(k, 0) + 1
+        if kinds:
+            lines.append("Ordres par motif : " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
         if self.halted_at is not None:
             lines.append(f"⚠️ Garde-fou déclenché le {self.halted_at:%Y-%m-%d %H:%M}")
         lines.append("")

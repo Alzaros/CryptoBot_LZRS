@@ -137,3 +137,12 @@ def test_yearly_returns_chain_to_total():
     r = run_backtest(Config(coins=COINS), o, c)
     total = (1 + r.yearly()["Stratégie"]).prod() - 1
     assert total == pytest.approx(r.equity.iloc[-1] / r.equity.iloc[0] - 1)
+
+
+def test_jumps_respect_min_hold():
+    cfg = Config(coins=COINS, strategy={"min_hold_hours": 12, "jump_margin": 0.0, "safe_mode": False})
+    o, c = synthetic_prices(COINS, days=120)
+    r = run_backtest(cfg, o, c)
+    buys = [t.time for t in r.trades if t.side == "buy"]
+    gaps = [(b - a).total_seconds() / 3600 for a, b in zip(buys, buys[1:])]
+    assert gaps and min(gaps) >= 12

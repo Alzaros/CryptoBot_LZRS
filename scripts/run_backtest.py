@@ -32,6 +32,9 @@ def main() -> None:
     p.add_argument("--mode", choices=["reversion", "momentum"])
     p.add_argument("--margin", type=float, help="jump_margin (ex. 0.05)")
     p.add_argument("--ema", type=float, help="ratio_ema_hours (ex. 168)")
+    p.add_argument("--hold", type=float, help="min_hold_hours (ex. 72)")
+    p.add_argument("--safe-ema", type=float, help="market_ema_hours (ex. 1200 = 50 jours)")
+    p.add_argument("--no-fees", action="store_true", help="frais et glissement à 0 (pour voir le résultat brut)")
     p.add_argument("--coins", help="panier, ex. BTC,ETH,SOL")
     args = p.parse_args()
 
@@ -46,6 +49,12 @@ def main() -> None:
         cfg.strategy.jump_margin = args.margin
     if args.ema is not None:
         cfg.strategy.ratio_ema_hours = args.ema
+    if args.hold is not None:
+        cfg.strategy.min_hold_hours = args.hold
+    if args.safe_ema is not None:
+        cfg.strategy.market_ema_hours = args.safe_ema
+    if args.no_fees:
+        cfg.costs.fee_rate = cfg.costs.slippage = 0.0
     if args.coins:
         cfg.coins = [c.strip().upper() for c in args.coins.split(",")]
 
