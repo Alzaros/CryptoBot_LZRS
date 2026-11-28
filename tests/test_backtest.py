@@ -193,3 +193,38 @@ def test_daily_decisions_only_at_midnight_close():
     r = run_backtest(cfg, frame(rows), frame(rows))
     # Les ordres sont exécutés à l'ouverture qui suit une clôture de minuit -> à 00:00.
     assert r.trades and all(t.time.hour == 0 for t in r.trades)
+
+
+# --- Stratégie ensemble ----------------------------------------------------
+from bot.backtest import run_backtest_weights
+
+
+def ens_cfg(**ens):
+    base = {"horizons_days": [0.1, 0.2], "decision_every_hours": 1, "rebalance_threshold": 0.1}
+    base.update(ens)
+    return Config(coins=COINS, timeframe="1h", strategy_type="ensemble", ensemble=base,
+                  costs={"fee_rate": 0.0, "slippage": 0.0})
+
+
+def test_ensemble_goes_partially_in_and_out():
+    up = [[100 + i, 100 + i, 100 + i] for i in range(20)]
+    down = [[120 - 3 * i, 120 - 3 * i, 120 - 3 * i] for i in range(20)]
+    df = frame(up + down)
+    r = run_backtest_weights(ens_cfg(), df, df)
+    assert any(t.side == "buy" for t in r.trades) and r.trades[-1].side == "sell"
+
+
+def test_ensemble_flat_market_no_fees_keeps_capital():
+    rows = [[100, 50, 10]] * 50
+    r = run_backtest_weights(ens_cfg(), frame(rows), frame(rows))
+    assert r.equity.iloc[-1] == pytest.approx(200)
+
+
+def test_ensemble_fees_reduce_equity():
+    up = [[100 * 1.01 ** i] * 3 for i in range(40)]
+    df = frame(up)
+    free = run_backtest_weights(ens_cfg(), df, df)
+    cfg = ens_cfg()
+    cfg.costs.fee_rate = 0.01
+    paid = run_backtest_weights(cfg, df, df)
+    assert paid.equity.iloc[-1] < free.equity.iloc[-1]

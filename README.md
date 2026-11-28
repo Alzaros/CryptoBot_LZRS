@@ -25,7 +25,8 @@ l'abri en EUR. Un garde-fou l'arrête s'il perd trop.
 config.yaml            tous les réglages (panier, seuils, frais, garde-fou)
 bot/
   config.py            lecture et vérification de config.yaml
-  strategy.py          la stratégie : prix -> décision (partagée backtest / direct)
+  strategy.py          stratégie saut / tendance tout-ou-rien
+  ensemble.py          stratégie tendance multi-durées, positions partielles
   backtest.py          rejoue la stratégie sur l'historique
   data.py              téléchargement et chargement des prix
   synthetic.py         prix inventés pour les tests
@@ -33,6 +34,8 @@ scripts/
   download_data.py     télécharge l'historique
   run_backtest.py      lance un backtest (--yearly, --no-guard, --mode...)
   check_pairs.py       liste les paires Kraken disponibles (EUR, BTC, ETH)
+  sweep_trend.py       recherche robuste (2 périodes) pour le suivi de tendance
+  sweep_ensemble.py    recherche robuste pour la stratégie ensemble
   sweep.py             compare plusieurs réglages d'un coup
 tests/                 tests automatiques (python -m pytest)
 ```

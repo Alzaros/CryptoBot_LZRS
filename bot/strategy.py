@@ -97,6 +97,45 @@ class JumpStrategy:
             self.is_decision_bar = round(close_ts) % round(every * 3600) == 0
         self._logp = logp
 
+    def seed(self, closes: np.ndarray, bar_hours: float) -> None:
+        """Échauffe les moyennes avec des bougies d'une AUTRE durée (ex. 4 h).
+
+        Kraken ne donne que 720 bougies : en 30 min ça ne fait que 15 jours,
+        trop peu pour une moyenne sur 50 jours. Au démarrage du bot, on
+        échauffe donc avec des bougies 4 h (720 x 4 h = 120 jours), en
+        adaptant le lissage à leur durée, puis on continue en 30 min.
+        """
+        logp = np.log(np.asarray(closes, dtype=float))
+        if self.ema_short is None:
+            self.ema_short, self.ema_long = logp.copy(), logp.copy()
+        else:
+            s = self.cfg.strategy
+            a_short = 2 / (max(1.0, s.ratio_ema_hours / bar_hours) + 1)
+            a_long = 2 / (max(1.0, s.market_ema_hours / bar_hours) + 1)
+            self.ema_short += a_short * (logp - self.ema_short)
+            self.ema_long += a_long * (logp - self.ema_long)
+        self.bars_seen += bar_hours / self.cfg.bar_hours
+        self._logp = logp
+
+    # --- Sauvegarde / reprise (pour redémarrer le bot sans tout recalculer) ---
+    def to_state(self) -> dict:
+        arr = lambda a: None if a is None else [float(x) for x in a]
+        return {
+            "ema_short": arr(self.ema_short), "ema_long": arr(self.ema_long),
+            "bars_seen": self.bars_seen, "in_safe_mode": self.in_safe_mode,
+            "uptrend": None if self.uptrend is None else [bool(x) for x in self.uptrend],
+        }
+
+    def load_state(self, d: dict) -> None:
+        arr = lambda a: None if a is None else np.array(a, dtype=float)
+        self.ema_short, self.ema_long = arr(d.get("ema_short")), arr(d.get("ema_long"))
+        self.bars_seen = d.get("bars_seen", 0)
+        self.in_safe_mode = d.get("in_safe_mode", False)
+        up = d.get("uptrend")
+        self.uptrend = None if up is None else np.array(up, dtype=bool)
+        if self.ema_short is not None:
+            self._logp = self.ema_short.copy()
+
     @property
     def ready(self) -> bool:
         return self.bars_seen >= self.warmup_bars

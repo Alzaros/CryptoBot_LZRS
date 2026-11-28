@@ -60,6 +60,22 @@ class StrategyConfig(BaseModel):
     safe_reenter_above: float = Field(0.0)
 
 
+class EnsembleConfig(BaseModel):
+    """Réglages de la stratégie "ensemble de tendances" (bot/ensemble.py)."""
+
+    # Durées (en jours) sur lesquelles on juge la tendance. Chacune vote.
+    horizons_days: list[float] = [10, 20, 50, 100]
+    # Le prix doit être au moins X au-dessus de la moyenne pour voter "oui".
+    buffer: float = Field(0.0, ge=0)
+    # Volatilité annuelle visée (0.6 = 60 %). None = pas d'ajustement.
+    target_vol: float | None = Field(None, gt=0)
+    # Rééquilibrer seulement si une position s'écarte de sa cible de plus de X
+    # (en part du portefeuille). 0.15 = 15 %.
+    rebalance_threshold: float = Field(0.15, gt=0, le=1)
+    # Fréquence des décisions (heures). Le garde-fou reste vérifié à 30 min.
+    decision_every_hours: float = Field(4, gt=0)
+
+
 class RiskConfig(BaseModel):
     """Garde-fous."""
 
@@ -95,7 +111,11 @@ class Config(BaseModel):
     coins: list[str]
     quote: str = "EUR"
     timeframe: str = "30m"
+    # Quelle stratégie : "jump" (saut entre cryptos / suivi de tendance tout-ou-rien)
+    # ou "ensemble" (tendance multi-durées avec positions partielles).
+    strategy_type: Literal["jump", "ensemble"] = "jump"
     strategy: StrategyConfig = StrategyConfig()
+    ensemble: EnsembleConfig = EnsembleConfig()
     risk: RiskConfig = RiskConfig()
     costs: CostConfig = CostConfig()
     backtest: BacktestConfig = BacktestConfig()

@@ -11,7 +11,7 @@ Exemples :
 
 import argparse
 
-from bot.backtest import run_backtest
+from bot.backtest import backtest
 from bot.config import load_config
 from bot.data import load_prices
 
@@ -39,6 +39,12 @@ def main() -> None:
     p.add_argument("--every", type=float, help="decision_every_hours (ex. 24 = une décision par jour)")
     p.add_argument("--exit", type=float, help="safe_exit_below (ex. 0.03)")
     p.add_argument("--reenter", type=float, help="safe_reenter_above (ex. -0.01 = revenir 1 %% au-dessus de la tendance)")
+    # Stratégie "ensemble"
+    p.add_argument("--strategy", choices=["jump", "ensemble"], help="type de stratégie")
+    p.add_argument("--horizons", help="ensemble : durées en jours, ex. 10,20,50,100")
+    p.add_argument("--vol", type=float, help="ensemble : volatilité cible, ex. 0.6 (0 = aucune)")
+    p.add_argument("--thr", type=float, help="ensemble : seuil de rééquilibrage, ex. 0.15")
+    p.add_argument("--buffer", type=float, help="ensemble : marge au-dessus de la moyenne, ex. 0.02")
     p.add_argument("--no-fees", action="store_true", help="frais et glissement à 0 (pour voir le résultat brut)")
     p.add_argument("--coins", help="panier, ex. BTC,ETH,SOL")
     args = p.parse_args()
@@ -68,6 +74,18 @@ def main() -> None:
         cfg.strategy.safe_exit_below = args.exit
     if args.reenter is not None:
         cfg.strategy.safe_reenter_above = args.reenter
+    if args.strategy:
+        cfg.strategy_type = args.strategy
+    if args.horizons:
+        cfg.ensemble.horizons_days = [float(x) for x in args.horizons.split(",")]
+    if args.vol is not None:
+        cfg.ensemble.target_vol = args.vol or None
+    if args.thr is not None:
+        cfg.ensemble.rebalance_threshold = args.thr
+    if args.buffer is not None:
+        cfg.ensemble.buffer = args.buffer
+    if args.every is not None:
+        cfg.ensemble.decision_every_hours = args.every
     if args.no_fees:
         cfg.costs.fee_rate = cfg.costs.slippage = 0.0
     if args.coins:
@@ -82,7 +100,7 @@ def main() -> None:
         opens, closes = load_prices(cfg.coins, cfg.timeframe, args.source, args.data_dir)
         opens, closes = opens.loc[args.start : args.end], closes.loc[args.start : args.end]
 
-    result = run_backtest(cfg, opens, closes)
+    result = backtest(cfg, opens, closes)
     print(result.summary())
     if args.yearly:
         print("\nAnnée par année :")

@@ -174,3 +174,90 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
     basket = (c / first_buy).mean(axis=1) * cap * keep
     result.benchmarks["Garder le panier"] = pd.Series(basket, index=times)
     return result
+
+
+def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
+    """Backtest de la stratégie "ensemble" (positions partielles dans plusieurs cryptos).
+
+    Mêmes règles d'honnêteté : décision à la clôture, exécution à l'ouverture
+    suivante, frais + glissement sur chaque montant échangé.
+    """
+    from bot.ensemble import EnsembleStrategy
+
+    coins = cfg.coins
+    if list(closes.columns) != coins or list(opens.columns) != coins:
+        raise ValueError("les colonnes doivent correspondre exactement à cfg.coins")
+    o = opens.to_numpy(dtype=float)
+    c = closes.to_numpy(dtype=float)
+    times = closes.index
+    cost = cfg.costs.fee_rate + cfg.costs.slippage
+    thr = cfg.ensemble.rebalance_threshold
+
+    strat = EnsembleStrategy(cfg)
+    cash = cfg.backtest.initial_capital
+    qty = np.zeros(len(coins))
+    peak = cash
+    halted_at = None
+    trades: list[Trade] = []
+    equity = np.empty(len(c))
+    cash_weight_sum = 0.0
+
+    for t in range(len(c)):
+        value = cash + float(qty @ c[t])
+        equity[t] = value
+        peak = max(peak, value)
+        cash_weight_sum += cash / value if value > 0 else 1.0
+        if t == len(c) - 1 or halted_at is not None:
+            continue
+
+        strat.on_bar(c[t], times[t])
+        if value < peak * (1 - cfg.risk.max_drawdown):
+            target, reason = np.zeros(len(coins)), f"garde-fou : baisse de {value / peak - 1:.1%} depuis le plus haut"
+            halted_at = times[t]
+        elif strat.ready and strat.is_decision_bar:
+            target, reason = strat.target_weights()
+        else:
+            continue
+
+        current = qty * c[t] / value
+        # Rééquilibrer seulement si l'écart est significatif (ou s'il faut tout vendre).
+        if np.max(np.abs(target - current)) <= thr and not (halted_at is not None or (target == 0).all() and current.sum() > 0):
+            continue
+
+        # Exécution à l'ouverture suivante : d'abord les ventes, puis les achats.
+        price = o[t + 1]
+        value_open = cash + float(qty @ price)
+        delta_val = target * value_open - qty * price
+        for i in np.argsort(delta_val):  # ventes (négatives) d'abord
+            dv = delta_val[i]
+            if abs(dv) < 1e-9 or (dv > 0 and cash <= 0):
+                continue
+            if dv < 0:
+                q = min(qty[i], -dv / price[i])
+                qty[i] -= q
+                cash += q * price[i] * (1 - cost)
+                trades.append(Trade(times[t + 1], "sell", coins[i], price[i], q * price[i], reason))
+            else:
+                spend = min(dv, cash)
+                qty[i] += spend * (1 - cost) / price[i]
+                cash -= spend
+                trades.append(Trade(times[t + 1], "buy", coins[i], price[i], spend, reason))
+
+    result = BacktestResult(
+        pd.Series(equity, index=times), trades, halted_at=halted_at, cash_share=cash_weight_sum / len(c)
+    )
+    keep = 1 - cost
+    cap = cfg.backtest.initial_capital
+    first_buy = o[1]
+    if "BTC" in coins:
+        i = coins.index("BTC")
+        result.benchmarks["Garder du BTC"] = pd.Series(cap * keep * c[:, i] / first_buy[i], index=times)
+    result.benchmarks["Garder le panier"] = pd.Series((c / first_buy).mean(axis=1) * cap * keep, index=times)
+    return result
+
+
+def backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
+    """Lance le bon backtest selon cfg.strategy_type."""
+    if cfg.strategy_type == "ensemble":
+        return run_backtest_weights(cfg, opens, closes)
+    return run_backtest(cfg, opens, closes)
