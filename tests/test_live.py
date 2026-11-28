@@ -166,8 +166,8 @@ def test_weekly_report_and_history(tmp_path):
     assert bot.heartbeat.exists()
 
 
-# --- Watchdog and dashboard ---------------------------------------------------
-from bot import dashboard, watchdog
+# --- Watchdog, chart and orders ---------------------------------------------
+from bot import watchdog
 
 
 def test_watchdog_alerts_once_and_recovers(tmp_path):
@@ -184,13 +184,18 @@ def test_watchdog_alerts_once_and_recovers(tmp_path):
     assert len(n.sent) == 2
 
 
-def test_dashboard_renders(tmp_path):
+def test_chart_and_orders_commands(tmp_path):
     bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    n = RecordingNotifier()
+    photos = []
+    n.send_photo = lambda png, caption="": photos.append(png) or True
+    bot.notify = n
+    assert "Not enough history" in bot.send_chart()
     bot.warmup()
     for _ in range(5):
         bot.market.advance()
         bot.step()
-    import shutil
-    shutil.copy(tmp_path / "paper.json", tmp_path / "paper_portfolio.json")
-    page = dashboard.render(tmp_path)
-    assert "<svg" in page and "Positions" in page and "buy" in page
+    cmds = TelegramCommands(n, bot.telegram_handlers())
+    assert cmds.handle_update(_update(42, "/chart")) is None
+    assert photos and photos[0][:8] == b"\x89PNG\r\n\x1a\n"
+    assert "Last" in cmds.handle_update(_update(42, "/orders"))

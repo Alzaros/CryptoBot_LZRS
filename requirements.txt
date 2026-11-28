@@ -6,5 +6,7 @@ pydantic>=2.7
 pyyaml>=6.0
 # Kraken access (live bot + Kraken download)
 ccxt>=4.3
+# Telegram charts
+matplotlib>=3.8
 # Tests
 pytest>=8.0

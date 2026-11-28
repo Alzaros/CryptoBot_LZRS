@@ -11,8 +11,9 @@ import json
 import logging
 import os
 import urllib.error
-import urllib.request
 import time
+import urllib.request
+import uuid
 
 log = logging.getLogger("krakenbot")
 
@@ -45,6 +46,34 @@ class Notifier:
         except Exception as e:  # noqa: BLE001 - a notification must never crash the bot
             log.warning("Could not reach Telegram (%s)", type(e).__name__)
         return False
+
+    def send_photo(self, png: bytes, caption: str = "") -> bool:
+        """Send an image (e.g. the portfolio chart)."""
+        log.info("[telegram] <image> %s", caption.replace("\n", " | "))
+        if not self.enabled:
+            return False
+        body, ctype = _multipart({"chat_id": self.chat_id, "caption": caption[:1000]}, "photo", "chart.png", png, "image/png")
+        req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/sendPhoto", data=body,
+                                     headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return resp.status == 200
+        except urllib.error.HTTPError as e:
+            log.warning("Telegram rejected the image (HTTP %s)", e.code)
+        except Exception as e:  # noqa: BLE001
+            log.warning("Could not send the image to Telegram (%s)", type(e).__name__)
+        return False
+
+
+def _multipart(fields: dict, file_field: str, filename: str, content: bytes, mime: str) -> tuple[bytes, str]:
+    boundary = uuid.uuid4().hex
+    parts = []
+    for k, v in fields.items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{file_field}"; filename="{filename}"\r\n'
+                 f"Content-Type: {mime}\r\n\r\n".encode() + content + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
 
 
 class TelegramCommands:
@@ -88,7 +117,8 @@ class TelegramCommands:
         except Exception as e:  # noqa: BLE001
             log.exception("Telegram command %s failed", cmd)
             reply = f"⚠️ {cmd} failed ({type(e).__name__})"
-        self.n.send(reply)
+        if reply:  # a handler may send its own message (e.g. an image) and return None
+            self.n.send(reply)
         return reply
 
     def poll_once(self) -> None:

@@ -50,7 +50,7 @@ bot/
   broker.py              paper broker (simulated orders, saved portfolio)
   market.py              live Kraken prices (public API)
   notifier.py            Telegram notifications and commands
-  dashboard.py           read-only web dashboard (127.0.0.1 only)
+  charts.py              portfolio chart (PNG) sent on Telegram
   watchdog.py            alerts when the bot stops responding
   kraken_broker.py       REAL Kraken orders (prepared, not enabled yet)
   backtest.py            replays a strategy over history
@@ -66,7 +66,6 @@ scripts/
   sweep_rotation.py      robust search: rotation strategy (+ per-parameter analysis)
 deploy/
   krakenbot.service      systemd unit for the bot
-  krakenbot-dashboard.service
   krakenbot-watchdog.service / .timer
 tests/                   automated tests (python -m pytest)
 ```
@@ -150,23 +149,15 @@ Only your `TELEGRAM_CHAT_ID` can use them; anyone else is ignored.
 | Command | Effect |
 |---|---|
 | `/status` | portfolio and positions |
+| `/chart` | portfolio curve vs holding BTC (image) |
+| `/orders` | last 10 orders |
 | `/report` | performance over 7 days and since start, vs holding BTC |
 | `/pause` | stop trading, keep positions |
 | `/pause_eur` | stop trading and sell everything to EUR |
 | `/resume` | trade again (also after a drawdown-guard pause) |
 
-A daily summary is sent at midnight UTC, and a weekly report every Monday.
-
-### Dashboard
-
-```bash
-sudo cp deploy/krakenbot-dashboard.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-dashboard
-# from your computer:
-ssh -L 8080:localhost:8080 usr-alban@<your-vps>    # then open http://localhost:8080
-```
-
-The dashboard only listens on 127.0.0.1, so it is not exposed to the internet.
+A daily summary is sent at midnight UTC, and a weekly report + chart every Monday.
+Everything is centralised in Telegram: no web page to expose.
 
 ### Watchdog
 

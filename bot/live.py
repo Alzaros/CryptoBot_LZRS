@@ -117,7 +117,7 @@ class Control:
 
 
 class EquityHistory:
-    """Portfolio value after each cycle (used by reports and the dashboard)."""
+    """Portfolio value after each cycle (used by reports and charts)."""
 
     def __init__(self, path: Path):
         self.path = path
@@ -251,6 +251,30 @@ class Bot:
             self.notify.send(self.status_text())
             if bar_close.dayofweek == 0:  # Monday 00:00 UTC
                 self.notify.send(self.weekly_report(bar_close))
+                try:
+                    self.send_chart("Weekly chart")
+                except Exception:  # noqa: BLE001 - the chart is a bonus, never block the bot
+                    log.exception("Weekly chart failed")
+
+    def send_chart(self, caption: str = "") -> str | None:
+        h = self.history.load()
+        if len(h) < 2:
+            return "📈 Not enough history yet for a chart (one point every 30 minutes)."
+        from bot.charts import equity_chart_png
+
+        self.notify.send_photo(equity_chart_png(h), caption)
+        return None
+
+    def orders_text(self, n: int = 10) -> str:
+        fills = self.broker.p.fills[-n:][::-1]
+        if not fills:
+            return "No orders yet."
+        lines = [f"🧾 Last {len(fills)} orders [PAPER]"]
+        for f in fills:
+            icon = "🟢" if f["side"] == "buy" else "🔴"
+            lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {f['side']} {f['qty']:.6g} {f['coin']} "
+                         f"@ {f['price']:,.2f} ({f['value']:.2f} EUR)")
+        return "\n".join(lines)
 
     def weekly_report(self, at: pd.Timestamp) -> str:
         """Performance over the last 7 days and since start, vs holding BTC."""
@@ -307,11 +331,16 @@ class Bot:
     # --- Main loop ---------------------------------------------------------------
     def telegram_handlers(self) -> dict:
         now = lambda: pd.Timestamp.now(tz="UTC")
-        help_text = ("Commands:\n/status - portfolio and positions\n/report - performance vs holding BTC\n"
+        help_text = ("Commands:\n/status - portfolio and positions\n/chart - portfolio curve vs holding BTC\n"
+                     "/report - performance over 7 days and since start, vs holding BTC\n"
+                     "/orders - last 10 orders\n"
                      "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to EUR\n"
                      "/resume - trade again\n/help - this message")
         return {
             "/status": self.status_text,
+            "/positions": self.status_text,
+            "/chart": self.send_chart,
+            "/orders": self.orders_text,
             "/report": lambda: self.weekly_report(now()),
             "/pause": lambda: self.control.pause(False, "manual (telegram)"),
             "/pause_eur": lambda: self.control.pause(True, "manual (telegram)"),
