@@ -192,6 +192,14 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
     times = closes.index
     cost = cfg.costs.fee_rate + cfg.costs.slippage
     thr = cfg.ensemble.rebalance_threshold
+    if thr >= 1 / len(coins):
+        import warnings
+
+        warnings.warn(
+            f"rebalance_threshold={thr} >= 1/{len(coins)} : aucune crypto ne peut dépasser "
+            f"{1 / len(coins):.0%} du portefeuille, le bot ne passera jamais d'ordre",
+            stacklevel=2,
+        )
 
     strat = EnsembleStrategy(cfg)
     cash = cfg.backtest.initial_capital

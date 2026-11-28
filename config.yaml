@@ -1,35 +1,51 @@
 # Réglages du bot. Les secrets (clés API, Telegram) vont dans .env, pas ici.
 #
-# Version retenue après les backtests 2022-2026 (données 30 min) :
-#   BTC seul + filtre de tendance 50 jours : +87,6 % contre +67,3 % pour garder
-#   du BTC, pire baisse -52 % contre -68 %. Mieux que garder du BTC en 2022,
-#   2025 et 2026 ; rate une partie des hausses de 2023-2024.
-# Les sauts rapides entre cryptos se faisaient manger par les frais.
-# Pour revenir à un panier : coins: [BTC, ETH] (les sauts se réactivent).
+# Version retenue après les recherches robustes 2022-2026 (sweep_ensemble) :
+#   panier BTC/ETH/SOL/XRP, chaque crypto pèse au plus 25 %, et entre / sort
+#   PAR QUARTS selon sa tendance sur 20, 50, 100 et 200 jours.
+#   Backtest : +206 % (garder du BTC : +67 %), pire baisse -26 % (BTC : -68 %),
+#   bat le BTC sur 2022-2024 ET sur 2025-2026, ~22 ordres par an.
+#   37 réglages voisins sur 108 battent aussi le BTC sur les deux périodes.
+# Réserve : SOL et XRP choisies en sachant qu'elles ont survécu -> à confirmer
+# en mode papier sur des prix jamais vus.
+#
+# Plan B (plus simple, testé aussi) : BTC seul, tout-ou-rien, tendance 100 jours :
+#   strategy_type: jump, coins: [BTC], market_ema_hours: 2400,
+#   safe_exit_below: 0.03, safe_reenter_above: -0.02, decision_every_hours: 24
+#   -> +219 %, pire baisse -34 %, mais seulement ~4 allers-retours par an.
 
-# Panier de cryptos. Toutes doivent exister en paire EUR sur Kraken.
-coins: [BTC]
+strategy_type: ensemble
+coins: [BTC, ETH, SOL, XRP]
 quote: EUR
-timeframe: 30m          # vérification toutes les 30 minutes
+timeframe: 30m          # prix relevés toutes les 30 min (garde-fou vérifié à chaque fois)
 
+ensemble:
+  horizons_days: [20, 50, 100, 200]  # chaque durée vote : prix au-dessus de sa moyenne ?
+  buffer: 0.02                       # ... d'au moins 2 % pour voter "oui"
+  target_vol: 0.5                    # on allège une crypto quand elle s'agite trop
+  rebalance_threshold: 0.2           # on ne bouge que si l'écart dépasse 20 % du portefeuille
+  decision_every_hours: 24           # une décision par jour, à minuit UTC
+
+# Réglages de la stratégie "jump" (utilisée seulement si strategy_type: jump)
 strategy:
-  mode: momentum        # momentum = suivre la plus forte ; reversion = acheter la plus en baisse
-  ratio_ema_hours: 720  # force mesurée sur ~1 mois
-  jump_margin: 0.10     # saut seulement si l'autre crypto est 10 % plus forte (en plus des frais)
-  min_hold_hours: 168   # au plus un saut par semaine
-
-  safe_mode: true       # refuge en EUR quand la tendance est baissière
-  safe_scope: coin      # coin = feu vert/rouge par crypto ; basket = moyenne du panier
-  market_ema_hours: 1200 # tendance de fond = moyenne sur 50 jours
-  safe_exit_below: 0.05 # feu rouge si la crypto passe 5 % sous sa tendance
-  safe_reenter_above: 0.0 # feu vert quand elle repasse au-dessus
+  mode: momentum
+  ratio_ema_hours: 720
+  jump_margin: 0.10
+  min_hold_hours: 168
+  safe_mode: true
+  safe_scope: coin
+  market_ema_hours: 2400
+  safe_exit_below: 0.03
+  safe_reenter_above: -0.02
+  decision_every_hours: 24
 
 risk:
-  max_drawdown: 0.30    # -30 % depuis le plus haut : tout en EUR et arrêt du bot
+  max_drawdown: 0.30    # -30 % depuis le plus haut : tout en EUR et pause du bot
 
 costs:
   fee_rate: 0.004       # 0,40 % par ordre (frais Kraken "taker", petit volume)
   slippage: 0.001       # 0,10 % d'écart de prix estimé par ordre
+  direct_pairs: []
 
 backtest:
   initial_capital: 200

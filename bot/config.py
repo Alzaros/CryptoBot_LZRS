@@ -71,6 +71,8 @@ class EnsembleConfig(BaseModel):
     target_vol: float | None = Field(None, gt=0)
     # Rééquilibrer seulement si une position s'écarte de sa cible de plus de X
     # (en part du portefeuille). 0.15 = 15 %.
+    # ATTENTION : chaque crypto pèse au plus 1/nb_cryptos (25 % avec 4 cryptos),
+    # donc ce seuil doit rester plus petit que 1/nb_cryptos.
     rebalance_threshold: float = Field(0.15, gt=0, le=1)
     # Fréquence des décisions (heures). Le garde-fou reste vérifié à 30 min.
     decision_every_hours: float = Field(4, gt=0)
