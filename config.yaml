@@ -1,12 +1,14 @@
 # Réglages du bot. Les secrets (clés API, Telegram) vont dans .env, pas ici.
 #
-# Version "lente" retenue après les backtests 2022-2026 : les sauts rapides
-# entre cryptos se faisaient manger par les frais. Ici on suit la crypto la
-# plus forte sur un mois, au plus un saut par semaine, et chaque crypto doit
-# être en tendance haussière (sinon EUR). Protection vérifiée toutes les 30 min.
+# Version retenue après les backtests 2022-2026 (données 30 min) :
+#   BTC seul + filtre de tendance 50 jours : +87,6 % contre +67,3 % pour garder
+#   du BTC, pire baisse -52 % contre -68 %. Mieux que garder du BTC en 2022,
+#   2025 et 2026 ; rate une partie des hausses de 2023-2024.
+# Les sauts rapides entre cryptos se faisaient manger par les frais.
+# Pour revenir à un panier : coins: [BTC, ETH] (les sauts se réactivent).
 
 # Panier de cryptos. Toutes doivent exister en paire EUR sur Kraken.
-coins: [BTC, ETH]
+coins: [BTC]
 quote: EUR
 timeframe: 30m          # vérification toutes les 30 minutes
 
