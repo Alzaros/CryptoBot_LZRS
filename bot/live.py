@@ -331,7 +331,7 @@ class Bot:
     # --- Main loop ---------------------------------------------------------------
     def telegram_handlers(self) -> dict:
         now = lambda: pd.Timestamp.now(tz="UTC")
-        help_text = ("Commands:\n/status - portfolio and positions\n/chart - portfolio curve vs holding BTC\n"
+        help_text = ("Commands (or use /menu for buttons):\n/status - portfolio and positions\n/chart - portfolio curve vs holding BTC\n"
                      "/report - performance over 7 days and since start, vs holding BTC\n"
                      "/orders - last 10 orders\n"
                      "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to EUR\n"

@@ -146,8 +146,13 @@ positions. `resume` also clears a pause triggered by the drawdown guard.
 
 Only your `TELEGRAM_CHAT_ID` can use them; anyone else is ignored.
 
+Send `/menu` (or `/start`) to get a **button menu**; the commands below also
+appear in Telegram's "Menu" button. Pause / resume buttons ask for a
+confirmation first.
+
 | Command | Effect |
 |---|---|
+| `/menu` | button menu |
 | `/status` | portfolio and positions |
 | `/chart` | portfolio curve vs holding BTC (image) |
 | `/orders` | last 10 orders |

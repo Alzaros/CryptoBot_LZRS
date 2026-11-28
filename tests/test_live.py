@@ -132,8 +132,8 @@ class RecordingNotifier(Notifier):
         super().__init__(token="t", chat_id="42")
         self.sent = []
 
-    def send(self, text):
-        self.sent.append(text)
+    def send(self, text, buttons=None):
+        self.sent.append((text, buttons))
         return True
 
 
@@ -151,6 +151,27 @@ def test_telegram_commands_only_from_owner(tmp_path):
     assert bot.control.read() == {"paused": True, "to_eur": True, "reason": "manual (telegram)"}
     assert "Resumed" in cmds.handle_update(_update(42, "/resume"))
     assert "Commands" in cmds.handle_update(_update(42, "/whatever"))
+
+
+def _press(chat_id, data):
+    return {"update_id": 2, "callback_query": {"id": "cb1", "data": data, "message": {"chat": {"id": chat_id}}}}
+
+
+def test_telegram_menu_buttons_and_confirmation(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    n = RecordingNotifier()
+    n.token = ""  # no network calls for answerCallbackQuery
+    cmds = TelegramCommands(n, bot.telegram_handlers())
+    assert cmds.handle_update(_update(42, "/start")) == "menu"
+    assert n.sent[-1][1] == TelegramCommands.MENU
+    # Pause needs a confirmation: nothing changes on the first press.
+    assert cmds.handle_update(_press(42, "ask:/pause_eur")) == "confirm"
+    assert not bot.control.read().get("paused")
+    assert "Paused" in cmds.handle_update(_press(42, "do:/pause_eur"))
+    assert bot.control.read()["to_eur"] is True
+    # A stranger's button press is ignored.
+    assert cmds.handle_update(_press(999, "do:/resume")) is None
+    assert bot.control.read()["paused"] is True
 
 
 def test_weekly_report_and_history(tmp_path):

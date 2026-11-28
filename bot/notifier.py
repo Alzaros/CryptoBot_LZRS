@@ -27,12 +27,19 @@ class Notifier:
     def enabled(self) -> bool:
         return bool(self.token and self.chat_id)
 
-    def send(self, text: str) -> bool:
-        """Send a message. Text is HTML-escaped: no accidental markup."""
+    def send(self, text: str, buttons: list[list[tuple[str, str]]] | None = None) -> bool:
+        """Send a message. Text is HTML-escaped: no accidental markup.
+
+        buttons: optional rows of (label, callback_data) shown under the message.
+        """
         log.info("[telegram] %s", text.replace("\n", " | "))
         if not self.enabled:
             return False
-        body = json.dumps({"chat_id": self.chat_id, "text": html.escape(text), "parse_mode": "HTML"}).encode()
+        payload = {"chat_id": self.chat_id, "text": html.escape(text), "parse_mode": "HTML"}
+        if buttons:
+            payload["reply_markup"] = {"inline_keyboard": [[{"text": t, "callback_data": d} for t, d in row]
+                                                           for row in buttons]}
+        body = json.dumps(payload).encode()
         req = urllib.request.Request(
             f"https://api.telegram.org/bot{self.token}/sendMessage",
             data=body,
@@ -100,8 +107,63 @@ class TelegramCommands:
         with urllib.request.urlopen(req, timeout=self.poll_timeout + 10) as resp:
             return json.loads(resp.read())
 
+    # Main menu: rows of (label, callback data). "ask:" actions need a confirmation.
+    MENU = [
+        [("📊 Status", "do:/status"), ("📈 Chart", "do:/chart")],
+        [("🧾 Orders", "do:/orders"), ("📅 Report", "do:/report")],
+        [("⏸️ Pause", "ask:/pause"), ("💶 Pause + sell to EUR", "ask:/pause_eur")],
+        [("▶️ Resume", "ask:/resume")],
+    ]
+    CONFIRM_TEXT = {
+        "/pause": "Pause trading and keep the positions?",
+        "/pause_eur": "Pause trading AND sell everything to EUR?",
+        "/resume": "Resume trading?",
+    }
+    # Shown in Telegram's "Menu" button next to the text field.
+    COMMANDS = [("menu", "Show the button menu"), ("status", "Portfolio and positions"),
+                ("chart", "Portfolio curve vs holding BTC"), ("orders", "Last 10 orders"),
+                ("report", "Performance vs holding BTC"), ("pause", "Stop trading, keep positions"),
+                ("pause_eur", "Stop trading and sell to EUR"), ("resume", "Trade again"), ("help", "Help")]
+
+    def register_commands(self) -> None:
+        """Fill Telegram's command menu (the "Menu" button)."""
+        try:
+            self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in self.COMMANDS]})
+        except Exception as e:  # noqa: BLE001
+            log.warning("Could not register Telegram commands (%s)", type(e).__name__)
+
+    def _run(self, cmd: str) -> str | None:
+        if cmd == "/menu":
+            self.n.send("What do you want to do?", buttons=self.MENU)
+            return "menu"
+        handler = self.handlers.get(cmd) or self.handlers.get("/help")
+        try:
+            reply = handler()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Telegram command %s failed", cmd)
+            reply = f"⚠️ {cmd} failed ({type(e).__name__})"
+        if reply:  # a handler may send its own message (e.g. an image) and return None
+            self.n.send(reply, buttons=[[("☰ Menu", "do:/menu")]])
+        return reply
+
     def handle_update(self, update: dict) -> str | None:
-        """Process one Telegram update. Returns the reply sent (for tests)."""
+        """Process one Telegram update (typed command or button press).
+        Returns the reply (for tests)."""
+        cb = update.get("callback_query")
+        if cb:
+            chat_id = str(((cb.get("message") or {}).get("chat") or {}).get("id", ""))
+            self._answer_callback(cb.get("id"))
+            if chat_id != str(self.n.chat_id):
+                log.warning("Ignored a Telegram button press from an unknown chat")
+                return None
+            kind, _, cmd = (cb.get("data") or "").partition(":")
+            if kind == "ask" and cmd in self.CONFIRM_TEXT:
+                self.n.send(self.CONFIRM_TEXT[cmd], buttons=[[("✅ Confirm", f"do:{cmd}"), ("❌ Cancel", "do:/menu")]])
+                return "confirm"
+            if kind == "do":
+                return self._run(cmd)
+            return None
+
         msg = update.get("message") or {}
         chat_id = str((msg.get("chat") or {}).get("id", ""))
         text = (msg.get("text") or "").strip()
@@ -111,18 +173,21 @@ class TelegramCommands:
             log.warning("Ignored a Telegram command from an unknown chat")
             return None
         cmd = text.split()[0].split("@")[0].lower()
-        handler = self.handlers.get(cmd) or self.handlers.get("/help")
+        if cmd in ("/start", "/help"):
+            cmd = "/menu"
+        return self._run(cmd)
+
+    def _answer_callback(self, callback_id) -> None:
+        """Stop the loading spinner on the pressed button."""
+        if not callback_id or not self.n.enabled:
+            return
         try:
-            reply = handler()
-        except Exception as e:  # noqa: BLE001
-            log.exception("Telegram command %s failed", cmd)
-            reply = f"⚠️ {cmd} failed ({type(e).__name__})"
-        if reply:  # a handler may send its own message (e.g. an image) and return None
-            self.n.send(reply)
-        return reply
+            self._call("answerCallbackQuery", {"callback_query_id": callback_id})
+        except Exception:  # noqa: BLE001
+            pass
 
     def poll_once(self) -> None:
-        params = {"timeout": self.poll_timeout, "allowed_updates": ["message"]}
+        params = {"timeout": self.poll_timeout, "allowed_updates": ["message", "callback_query"]}
         if self.offset is None:
             # First call: skip commands sent while the bot was down.
             res = self._call("getUpdates", {"offset": -1, "timeout": 0})
@@ -137,6 +202,7 @@ class TelegramCommands:
     def run_forever(self) -> None:
         if not self.n.enabled:
             return
+        self.register_commands()
         while True:
             try:
                 self.poll_once()
