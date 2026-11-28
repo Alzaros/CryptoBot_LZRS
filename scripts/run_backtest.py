@@ -3,8 +3,10 @@ Lance un backtest de la stratégie avec les réglages de config.yaml.
 
 Exemples :
     python -m scripts.run_backtest
+    python -m scripts.run_backtest --no-guard --yearly       # juger la stratégie seule, année par année
+    python -m scripts.run_backtest --mode momentum --margin 0.05 --ema 168
     python -m scripts.run_backtest --start 2024-01-01 --trades
-    python -m scripts.run_backtest --demo     # données inventées, pour tester l'installation
+    python -m scripts.run_backtest --demo                    # données inventées, pour tester l'installation
 """
 
 import argparse
@@ -22,10 +24,31 @@ def main() -> None:
     p.add_argument("--start", help="ne garder que les données à partir de cette date")
     p.add_argument("--end", help="ne garder que les données jusqu'à cette date")
     p.add_argument("--trades", action="store_true", help="afficher la liste des ordres")
+    p.add_argument("--yearly", action="store_true", help="afficher le rendement année par année")
     p.add_argument("--demo", action="store_true", help="utiliser des prix synthétiques")
+    # Surcharges rapides de config.yaml (pratique pour comparer)
+    p.add_argument("--no-guard", action="store_true", help="désactiver le garde-fou de perte max")
+    p.add_argument("--no-safe", action="store_true", help="désactiver le mode refuge")
+    p.add_argument("--mode", choices=["reversion", "momentum"])
+    p.add_argument("--margin", type=float, help="jump_margin (ex. 0.05)")
+    p.add_argument("--ema", type=float, help="ratio_ema_hours (ex. 168)")
+    p.add_argument("--coins", help="panier, ex. BTC,ETH,SOL")
     args = p.parse_args()
 
     cfg = load_config(args.config)
+    if args.no_guard:
+        cfg.risk.max_drawdown = 0.999
+    if args.no_safe:
+        cfg.strategy.safe_mode = False
+    if args.mode:
+        cfg.strategy.mode = args.mode
+    if args.margin is not None:
+        cfg.strategy.jump_margin = args.margin
+    if args.ema is not None:
+        cfg.strategy.ratio_ema_hours = args.ema
+    if args.coins:
+        cfg.coins = [c.strip().upper() for c in args.coins.split(",")]
+
     if args.demo:
         from bot.synthetic import synthetic_prices
 
@@ -37,6 +60,9 @@ def main() -> None:
 
     result = run_backtest(cfg, opens, closes)
     print(result.summary())
+    if args.yearly:
+        print("\nAnnée par année :")
+        print(result.yearly().map(lambda x: f"{x:+.1%}").to_string())
     if args.trades:
         print("\nOrdres :")
         for t in result.trades:

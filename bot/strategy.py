@@ -120,17 +120,23 @@ class JumpStrategy:
                 return Decision(CASH, f"mode refuge : marché {market_dev:+.1%} sous sa tendance longue")
 
         # --- 2. En EUR : acheter la crypto la plus bon marché ----------
+        # Attrait de chaque crypto selon le mode choisi :
+        #  reversion -> plus elle est sous son prix habituel, plus elle attire
+        #  momentum  -> plus elle est au-dessus, plus elle attire
+        appeal = -dev if s.mode == "reversion" else dev
+        label = "la moins chère" if s.mode == "reversion" else "la plus forte"
+
         if holding is CASH:
-            best = int(np.argmin(dev))
-            return Decision(best, f"entrée sur {coins[best]} (écart {dev[best]:+.1%}, la moins chère du panier)")
+            best = int(np.argmax(appeal))
+            return Decision(best, f"entrée sur {coins[best]} (écart {dev[best]:+.1%}, {label} du panier)")
 
         # --- 3. Trop tôt depuis le dernier saut ? ----------------------
         if bars_since_trade < self.min_hold_bars:
             return Decision(holding, "délai minimum entre deux sauts")
 
         # --- 4. Chercher un meilleur candidat --------------------------
-        # avantage[c] > 0 : la crypto c est moins chère que celle qu'on détient.
-        advantage = dev[holding] - dev
+        # avantage[c] > 0 : la crypto c est plus attirante que celle qu'on détient.
+        advantage = appeal - appeal[holding]
         advantage[holding] = -np.inf
         best = int(np.argmax(advantage))
         jump_cost = 2 * self.cost_per_order  # vente + achat

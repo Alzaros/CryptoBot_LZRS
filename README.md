@@ -31,7 +31,8 @@ bot/
   synthetic.py         prix inventés pour les tests
 scripts/
   download_data.py     télécharge l'historique
-  run_backtest.py      lance un backtest
+  run_backtest.py      lance un backtest (--yearly, --no-guard, --mode...)
+  sweep.py             compare plusieurs réglages d'un coup
 tests/                 tests automatiques (python -m pytest)
 ```
 

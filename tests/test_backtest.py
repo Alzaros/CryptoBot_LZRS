@@ -122,3 +122,18 @@ def test_synthetic_run_smoke():
     assert len(r.equity) == len(c)
     assert "Garder du BTC" in r.benchmarks
     assert np.isfinite(r.equity).all()
+
+
+def test_momentum_mode_buys_strongest_coin():
+    s = JumpStrategy(make_cfg(mode="momentum"))
+    for _ in range(5):
+        s.on_bar(np.array([100.0, 100.0, 100.0]))
+    s.on_bar(np.array([100.0, 120.0, 100.0]))  # ETH s'envole -> la plus forte
+    assert s.decide(CASH, np.inf).target == 1
+
+
+def test_yearly_returns_chain_to_total():
+    o, c = synthetic_prices(COINS, days=800)
+    r = run_backtest(Config(coins=COINS), o, c)
+    total = (1 + r.yearly()["Stratégie"]).prod() - 1
+    assert total == pytest.approx(r.equity.iloc[-1] / r.equity.iloc[0] - 1)

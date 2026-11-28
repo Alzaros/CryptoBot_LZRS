@@ -36,6 +36,7 @@ class BacktestResult:
     trades: list[Trade] = field(default_factory=list)
     benchmarks: dict[str, pd.Series] = field(default_factory=dict)
     halted_at: pd.Timestamp | None = None  # date de déclenchement du garde-fou
+    cash_share: float = 0.0  # part du temps passée en EUR (mode refuge)
 
     # --- Statistiques ---------------------------------------------------
     @staticmethod
@@ -51,7 +52,7 @@ class BacktestResult:
         start, end = self.equity.index[0], self.equity.index[-1]
         lines.append(f"Période : {start:%Y-%m-%d} -> {end:%Y-%m-%d}")
         lines.append(f"Capital : {self.equity.iloc[0]:.2f} -> {self.equity.iloc[-1]:.2f}")
-        lines.append(f"Ordres passés : {len(self.trades)}")
+        lines.append(f"Ordres passés : {len(self.trades)}  |  temps passé en EUR : {self.cash_share:.0%}")
         if self.halted_at is not None:
             lines.append(f"⚠️ Garde-fou déclenché le {self.halted_at:%Y-%m-%d %H:%M}")
         lines.append("")
@@ -63,6 +64,21 @@ class BacktestResult:
                 f"{name:<22}{st['rendement']:>+11.1%}{st['par_an']:>+10.1%}{st['pire_baisse']:>+13.1%}"
             )
         return "\n".join(lines)
+
+    def yearly(self) -> pd.DataFrame:
+        """Rendement de chaque année civile, pour la stratégie et les références."""
+        curves = pd.DataFrame({"Stratégie": self.equity, **self.benchmarks})
+        last = curves.groupby(curves.index.year).last()
+        first_value = curves.iloc[0]
+        prev = last.shift(1)
+        prev.iloc[0] = first_value
+        return last / prev - 1
+
+    def stats(self) -> dict:
+        st = self._stats(self.equity)
+        st["ordres"] = len(self.trades)
+        st["temps_eur"] = self.cash_share
+        return st
 
 
 def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
@@ -91,11 +107,13 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
     halted_at = None
     trades: list[Trade] = []
     equity = np.empty(len(c))
+    bars_in_cash = 0
 
     for t in range(len(c)):
         # Valeur du portefeuille à la clôture de la bougie t.
         value = cash if holding is CASH else qty * c[t, holding]
         equity[t] = value
+        bars_in_cash += holding is CASH
         peak = max(peak, value)
 
         if t == len(c) - 1 or halted_at is not None:
@@ -130,7 +148,9 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
             cash, holding = 0.0, target
         bars_since_trade = 0
 
-    result = BacktestResult(pd.Series(equity, index=times), trades, halted_at=halted_at)
+    result = BacktestResult(
+        pd.Series(equity, index=times), trades, halted_at=halted_at, cash_share=bars_in_cash / len(c)
+    )
 
     # Références : acheter au début et ne plus toucher (un seul ordre payé).
     cap = cfg.backtest.initial_capital

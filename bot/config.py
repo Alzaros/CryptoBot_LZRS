@@ -10,6 +10,7 @@ le fichier .env, qui n'est jamais commité.
 """
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -26,6 +27,13 @@ class StrategyConfig(BaseModel):
     # 0.01 = la crypto visée doit être au moins 1 % plus "bon marché" que celle
     # qu'on détient, une fois les frais payés.
     jump_margin: float = Field(0.01, ge=0)
+
+    # Façon de choisir la crypto :
+    #  - "reversion" : on saute vers la crypto la plus EN DESSOUS de son prix
+    #    habituel, en pariant qu'elle va remonter (esprit binance-trade-bot).
+    #  - "momentum"  : on saute vers la crypto la plus AU-DESSUS de son prix
+    #    habituel, en pariant que sa hausse va continuer.
+    mode: Literal["reversion", "momentum"] = "reversion"
 
     # Durée minimale (heures) entre deux sauts, pour éviter de brûler des frais.
     min_hold_hours: float = Field(2, ge=0)
