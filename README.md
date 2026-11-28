@@ -1,85 +1,96 @@
 # KrakenBot
 
-Bot de trading crypto pour Kraken qui **saute d'une crypto à l'autre**.
+A personal crypto trading bot for Kraken (spot only, no leverage), built
+around **honest backtesting** before any live trading.
 
-Le bot détient toujours une seule crypto d'un panier (BTC, ETH, SOL…). Toutes
-les 30 minutes, il regarde si une autre crypto est devenue nettement
-« bon marché » par rapport à celle qu'il détient. Si l'avantage dépasse les
-frais, il vend et achète l'autre. Si tout le marché chute, il se met à
-l'abri en EUR. Un garde-fou l'arrête s'il perd trop.
+> ⚠️ Personal, experimental project. Crypto trading can lose all the capital
+> involved. Only use money you can afford to lose.
 
-> ⚠️ Projet perso et expérimental. Le trading crypto peut faire perdre tout
-> le capital engagé. N'y mets que ce que tu acceptes de perdre.
+## Status
 
-## État d'avancement
+- [x] Strategies + honest backtest (fees, slippage, fill at the next bar)
+- [x] Robust settings search (two separate periods, ranked by the worse one)
+- [x] Price history download (public data, no key)
+- [ ] Paper trading bot (simulated orders on live Kraken prices) + Telegram
+- [ ] Maintenance mode (pause / resume, optionally move to EUR)
+- [ ] systemd deployment on the VPS
+- [ ] Live trading (only after an explicit go)
 
-- [x] Stratégie + backtest honnête (frais, glissement, exécution à la bougie suivante)
-- [x] Téléchargement de l'historique (données publiques, sans clé)
-- [ ] Bot en direct en mode papier (ordres simulés) + Telegram
-- [ ] Déploiement Docker sur le VPS
-- [ ] Passage en réel
+## What we learned from the backtests (2022-2026)
 
-## Organisation du code
+- Fast coin jumping (binance-trade-bot style) loses in every setting: no edge
+  even before fees, and fees destroy the capital at ~100+ orders/year.
+- The longer the trend followed, the better, consistently across all tests.
+- More fast trades = less profit, every time.
+- Retained: the **ensemble** strategy on BTC/ETH/SOL/XRP (see `config.yaml`).
+  Plan B: BTC-only all-or-nothing trend following.
+
+## Strategies
+
+| `strategy_type` | Idea | File |
+|---|---|---|
+| `jump` | Hold one coin (or EUR); jump when another is clearly more attractive. With one coin + safe mode = all-or-nothing trend following. | `bot/strategy.py` |
+| `ensemble` | Each coin gets 1/n of the budget and scales in/out by quarters, depending on how many trend lengths (e.g. 20/50/100/200 days) vote "up". Optional volatility targeting. | `bot/ensemble.py` |
+| `rotation` | Weekly, hold the top-N coins by momentum, only if their long-term trend is up; otherwise EUR. | `bot/rotation.py` |
+
+All strategies are pure functions of prices: the same code runs in the
+backtest and in the live bot.
+
+## Layout
 
 ```
-config.yaml            tous les réglages (panier, seuils, frais, garde-fou)
+config.yaml              all settings (basket, strategy, fees, drawdown guard)
 bot/
-  config.py            lecture et vérification de config.yaml
-  strategy.py          stratégie saut / tendance tout-ou-rien
-  ensemble.py          stratégie tendance multi-durées, positions partielles
-  backtest.py          rejoue la stratégie sur l'historique
-  data.py              téléchargement et chargement des prix
-  synthetic.py         prix inventés pour les tests
+  config.py              reads and validates config.yaml
+  strategy.py            "jump" strategy
+  ensemble.py            "ensemble" strategy
+  rotation.py            "rotation" strategy
+  backtest.py            replays a strategy over history
+  data.py                price download and loading
+  synthetic.py           made-up prices for tests
 scripts/
-  download_data.py     télécharge l'historique
-  run_backtest.py      lance un backtest (--yearly, --no-guard, --mode...)
-  check_pairs.py       liste les paires Kraken disponibles (EUR, BTC, ETH)
-  sweep_trend.py       recherche robuste (2 périodes) pour le suivi de tendance
-  sweep_ensemble.py    recherche robuste pour la stratégie ensemble
-  sweep.py             compare plusieurs réglages d'un coup
-tests/                 tests automatiques (python -m pytest)
+  download_data.py       download history
+  run_backtest.py        run one backtest (--yearly, --no-guard, --strategy ...)
+  check_pairs.py         list available Kraken pairs (EUR, BTC, ETH)
+  sweep.py               compare "jump" settings
+  sweep_trend.py         robust search: all-or-nothing trend following
+  sweep_ensemble.py      robust search: ensemble strategy
+  sweep_rotation.py      robust search: rotation strategy (+ per-parameter analysis)
+tests/                   automated tests (python -m pytest)
 ```
 
-## Installation
+## Install
 
 ```bash
 git clone https://github.com/Alzaros/KrakenBot.git
 cd KrakenBot
-python3 -m venv .venv
+python3 -m venv .venv          # on Debian: sudo apt install python3-venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # doit afficher "passed"
+python -m pytest               # should print "passed"
 ```
 
-## Lancer un backtest
+## Secrets
 
 ```bash
-# 1. Télécharger l'historique en 30 min depuis 2022 (quelques minutes)
-python -m scripts.download_data --start 2022-01-01
-
-# 2. Lancer le backtest
-python -m scripts.run_backtest
-python -m scripts.run_backtest --start 2024-01-01 --trades   # sur une période, avec le détail des ordres
+cp .env.example .env && chmod 600 .env
+nano .env                      # fill in Kraken + Telegram
 ```
 
-Le résultat compare la stratégie à deux références : **garder du BTC** et
-**garder le panier** sans rien faire. Une stratégie qui ne bat pas ces
-références ne vaut pas la peine de payer des frais.
+`.env` is git-ignored. The Kraken key must **never** have withdrawal rights.
 
-L'historique vient des archives publiques de Binance (paires en USDT), car
-Kraken ne fournit que 15 jours en 30 min via son API. Comme la stratégie
-compare les cryptos entre elles, ces données sont représentatives.
+## Backtesting
 
-## Comment la stratégie décide
+```bash
+python -m scripts.download_data --start 2022-01-01
+python -m scripts.run_backtest --yearly
+python -m scripts.run_backtest --start 2025-01-01 --trades
+```
 
-1. Pour chaque crypto, on calcule son « prix habituel » (moyenne mobile sur
-   `ratio_ema_hours`) et l'écart du prix actuel à cette moyenne.
-2. **En EUR** : on achète la crypto la plus en dessous de son prix habituel.
-3. **En crypto** : si une autre crypto est en dessous de la nôtre d'au moins
-   `2 × (frais + glissement) + jump_margin`, on saute.
-4. **Mode refuge** : si le panier est en moyenne `safe_exit_below` sous sa
-   tendance longue, on passe en EUR jusqu'à ce qu'il repasse au-dessus.
-5. **Garde-fou** : à `max_drawdown` de perte depuis le plus haut, on vend
-   tout en EUR et le bot s'arrête.
+History comes from Binance public archives (USDT pairs), because Kraken only
+serves 15 days of 30-minute bars through its API. The strategies compare
+coins with each other and with their own trend, so this data is
+representative.
 
-Tous ces paramètres se règlent dans `config.yaml`.
+Every result is compared with **holding BTC** and **holding the basket**. A
+strategy that doesn't beat them isn't worth paying fees for.

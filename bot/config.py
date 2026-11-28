@@ -1,12 +1,12 @@
 """
-Configuration du bot.
+Bot configuration.
 
-Tous les réglages vivent dans un fichier YAML (config.yaml). Ce module le lit
-et vérifie chaque valeur grâce à pydantic : une faute de frappe ou une valeur
-absurde provoque une erreur claire au démarrage, plutôt qu'un bug silencieux.
+All settings live in a YAML file (config.yaml). This module reads it and
+validates every value with pydantic: a typo or an absurd value raises a clear
+error at startup instead of causing a silent bug.
 
-Les secrets (clés Kraken, token Telegram) ne sont PAS ici : ils restent dans
-le fichier .env, qui n'est jamais commité.
+Secrets (Kraken keys, Telegram token) are NOT here: they live in the .env
+file, which is never committed.
 """
 
 from pathlib import Path
@@ -17,89 +17,109 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class StrategyConfig(BaseModel):
-    """Réglages de la stratégie de saut entre cryptos."""
+    """Settings of the "jump" strategy (bot/strategy.py)."""
 
-    # Durée (en heures) de la moyenne mobile qui sert de "prix normal" à chaque
-    # crypto. Une crypto au-dessus de sa moyenne est "chère", en dessous "bon marché".
+    # Length (hours) of the moving average used as each coin's "normal price".
+    # A coin above its average is "expensive", below it is "cheap".
     ratio_ema_hours: float = Field(72, gt=0)
 
-    # Avantage minimum (en plus des frais) pour accepter un saut.
-    # 0.01 = la crypto visée doit être au moins 1 % plus "bon marché" que celle
-    # qu'on détient, une fois les frais payés.
+    # Minimum advantage (on top of fees) required to jump.
+    # 0.01 = the target coin must be at least 1% more attractive than the one
+    # held, after fees.
     jump_margin: float = Field(0.01, ge=0)
 
-    # Façon de choisir la crypto :
-    #  - "reversion" : on saute vers la crypto la plus EN DESSOUS de son prix
-    #    habituel, en pariant qu'elle va remonter (esprit binance-trade-bot).
-    #  - "momentum"  : on saute vers la crypto la plus AU-DESSUS de son prix
-    #    habituel, en pariant que sa hausse va continuer.
+    # How the next coin is picked:
+    #  - "reversion": jump to the coin furthest BELOW its normal price, betting
+    #    on a rebound (binance-trade-bot style).
+    #  - "momentum": jump to the coin furthest ABOVE its normal price, betting
+    #    the move continues.
     mode: Literal["reversion", "momentum"] = "reversion"
 
-    # Fréquence des décisions (heures). 24 = une fois par jour, à la clôture
-    # quotidienne (minuit UTC). Entre deux décisions, le bot ne fait rien...
-    # sauf le garde-fou de perte max, vérifié à chaque bougie (30 min).
-    # Décider moins souvent évite de réagir au "bruit" des prix.
+    # Decision frequency (hours). 24 = once a day, at the daily close
+    # (midnight UTC). Between decisions the bot does nothing, except the
+    # drawdown guard, which is checked on every bar (30 min).
+    # Deciding less often avoids reacting to price noise.
     decision_every_hours: float = Field(0.5, gt=0)
 
-    # Durée minimale (heures) entre deux sauts, pour éviter de brûler des frais.
+    # Minimum time (hours) between two jumps, to avoid burning fees.
     min_hold_hours: float = Field(2, ge=0)
 
-    # --- Mode refuge : repasser en EUR quand tout le marché chute ---
+    # --- Safe mode: move to EUR when the trend turns down ---
     safe_mode: bool = True
-    # Portée du mode refuge :
-    #  - "basket" : on regarde la moyenne de tout le panier ; s'il chute, tout en EUR.
-    #  - "coin"   : chaque crypto a son propre feu vert / feu rouge selon SA tendance.
-    #    On ne détient qu'une crypto au feu vert ; aucune au vert -> EUR.
+    # Scope of the safe mode:
+    #  - "basket": look at the average of the whole basket; if it drops, all to EUR.
+    #  - "coin": each coin has its own green / red light based on ITS trend.
+    #    Only green-light coins can be held; none green -> EUR.
     safe_scope: Literal["basket", "coin"] = "basket"
-    # Moyenne longue (heures) utilisée pour juger la tendance du marché.
+    # Long moving average (hours) used to judge the trend.
     market_ema_hours: float = Field(240, gt=0)
-    # On passe en EUR si le marché est en moyenne X % sous sa moyenne longue...
+    # Go to EUR when price is X% below its long average...
     safe_exit_below: float = Field(0.05, gt=0)
-    # ... et on revient quand il repasse au-dessus de -Y % (Y < X : hystérésis,
-    # pour ne pas faire des allers-retours en boucle autour du seuil).
+    # ... and come back when it is back above -Y% (Y < X: hysteresis, so the
+    # bot doesn't flip back and forth around a single threshold).
+    # A negative value means "Y% ABOVE the average".
     safe_reenter_above: float = Field(0.0)
 
 
 class EnsembleConfig(BaseModel):
-    """Réglages de la stratégie "ensemble de tendances" (bot/ensemble.py)."""
+    """Settings of the "ensemble" trend strategy (bot/ensemble.py)."""
 
-    # Durées (en jours) sur lesquelles on juge la tendance. Chacune vote.
+    # Lengths (days) over which the trend is judged. Each one votes.
     horizons_days: list[float] = [10, 20, 50, 100]
-    # Le prix doit être au moins X au-dessus de la moyenne pour voter "oui".
+    # Price must be at least X above its average to vote "yes".
     buffer: float = Field(0.0, ge=0)
-    # Volatilité annuelle visée (0.6 = 60 %). None = pas d'ajustement.
+    # Target annual volatility (0.6 = 60%). None = no adjustment.
     target_vol: float | None = Field(None, gt=0)
-    # Rééquilibrer seulement si une position s'écarte de sa cible de plus de X
-    # (en part du portefeuille). 0.15 = 15 %.
-    # ATTENTION : chaque crypto pèse au plus 1/nb_cryptos (25 % avec 4 cryptos),
-    # donc ce seuil doit rester plus petit que 1/nb_cryptos.
+    # Only rebalance when a position is more than X away from its target
+    # (as a share of the portfolio). 0.15 = 15%.
+    # WARNING: each coin weighs at most 1/n_coins (25% with 4 coins), so this
+    # threshold must stay below 1/n_coins.
     rebalance_threshold: float = Field(0.15, gt=0, le=1)
-    # Fréquence des décisions (heures). Le garde-fou reste vérifié à 30 min.
+    # Decision frequency (hours). The drawdown guard is still checked every bar.
     decision_every_hours: float = Field(4, gt=0)
 
 
-class RiskConfig(BaseModel):
-    """Garde-fous."""
+class RotationConfig(BaseModel):
+    """Settings of the "rotation" momentum strategy (bot/rotation.py)."""
 
-    # Si le portefeuille perd ce pourcentage depuis son plus haut, le bot vend
-    # tout en EUR et s'arrête. 0.30 = -30 %.
+    # Strength measured over these lengths (days): price vs its average.
+    lookback_days: list[float] = [30, 90]
+    # Number of coins held at the same time (equal weights).
+    top_n: int = Field(3, ge=1)
+    # Long-term trend filter (days). None = no filter.
+    trend_days: float | None = Field(100, gt=0)
+    # Required margin above the long-term trend.
+    trend_buffer: float = Field(0.0, ge=0)
+    # Target annual volatility. None = no adjustment.
+    target_vol: float | None = Field(None, gt=0)
+    # Minimum gap (share of portfolio) to rebalance. Must stay below 1/top_n.
+    rebalance_threshold: float = Field(0.1, gt=0, le=1)
+    # Decision frequency (hours). 168 = once a week.
+    decision_every_hours: float = Field(168, gt=0)
+
+
+class RiskConfig(BaseModel):
+    """Safety limits."""
+
+    # If the portfolio falls this much from its peak, the bot sells everything
+    # to EUR and stops. 0.30 = -30%.
     max_drawdown: float = Field(0.30, gt=0, lt=1)
 
 
 class CostConfig(BaseModel):
-    """Coûts de transaction (par ordre)."""
+    """Transaction costs (per order)."""
 
-    # Frais Kraken par ordre. 0.004 = 0,40 % (taker, petit volume).
+    # Kraken fee per order. 0.004 = 0.40% (taker, low volume).
     fee_rate: float = Field(0.004, ge=0, lt=0.05)
-    # Écart estimé entre le prix vu et le prix obtenu. 0.001 = 0,10 %.
+    # Expected gap between the price seen and the price obtained. 0.001 = 0.10%.
     slippage: float = Field(0.001, ge=0, lt=0.05)
-    # Cryptos qui servent de "monnaie" pour des paires directes sur Kraken
-    # (ex. [BTC] : SOL/BTC, XRP/BTC, ETH/BTC...). Un saut SOL -> BTC ou
-    # BTC -> XRP coûte alors UN seul ordre au lieu de deux (vente en EUR puis
-    # achat). Un saut SOL -> XRP passe toujours par deux ordres.
-    # Vérifie les paires disponibles avec : python -m scripts.check_pairs
+    # Coins used as quote currency for direct pairs on Kraken
+    # (e.g. [BTC]: SOL/BTC, XRP/BTC, ETH/BTC...). A jump SOL -> BTC or
+    # BTC -> XRP then costs ONE order instead of two (sell to EUR, then buy).
+    # A jump SOL -> XRP still takes two orders.
+    # Check available pairs with: python -m scripts.check_pairs
     direct_pairs: list[str] = []
-    # Glissement sur ces paires directes (moins liquides que les paires EUR).
+    # Slippage on those direct pairs (less liquid than EUR pairs).
     direct_slippage: float = Field(0.002, ge=0, lt=0.05)
 
 
@@ -108,32 +128,34 @@ class BacktestConfig(BaseModel):
 
 
 class Config(BaseModel):
-    """Configuration complète."""
+    """Full configuration."""
 
     coins: list[str]
     quote: str = "EUR"
     timeframe: str = "30m"
-    # Quelle stratégie : "jump" (saut entre cryptos / suivi de tendance tout-ou-rien)
-    # ou "ensemble" (tendance multi-durées avec positions partielles).
-    strategy_type: Literal["jump", "ensemble"] = "jump"
+    # Which strategy: "jump" (coin jumping / all-or-nothing trend following),
+    # "ensemble" (multi-horizon trend with partial positions) or
+    # "rotation" (hold the top-N momentum coins).
+    strategy_type: Literal["jump", "ensemble", "rotation"] = "jump"
     strategy: StrategyConfig = StrategyConfig()
     ensemble: EnsembleConfig = EnsembleConfig()
+    rotation: RotationConfig = RotationConfig()
     risk: RiskConfig = RiskConfig()
     costs: CostConfig = CostConfig()
     backtest: BacktestConfig = BacktestConfig()
 
     @field_validator("coins")
     @classmethod
-    def _at_least_two(cls, v: list[str]) -> list[str]:
+    def _check_coins(cls, v: list[str]) -> list[str]:
         if len(v) < 1:
-            raise ValueError("il faut au moins une crypto")
+            raise ValueError("at least one coin is required")
         if len(set(v)) != len(v):
-            raise ValueError("une crypto est listée deux fois")
+            raise ValueError("a coin is listed twice")
         return [c.upper() for c in v]
 
     @property
     def bar_hours(self) -> float:
-        """Durée d'une bougie en heures (ex. '30m' -> 0.5)."""
+        """Length of one bar in hours (e.g. '30m' -> 0.5)."""
         return timeframe_to_hours(self.timeframe)
 
 
@@ -142,11 +164,11 @@ def timeframe_to_hours(tf: str) -> float:
     try:
         return float(tf[:-1]) * units[tf[-1]]
     except (KeyError, ValueError):
-        raise ValueError(f"timeframe inconnu : {tf!r} (exemples valides : 30m, 1h, 4h, 1d)")
+        raise ValueError(f"unknown timeframe: {tf!r} (valid examples: 30m, 1h, 4h, 1d)")
 
 
 def load_config(path: str | Path = "config.yaml") -> Config:
-    """Lit et valide le fichier de configuration."""
+    """Read and validate the configuration file."""
     with open(path, encoding="utf-8") as f:
         raw = yaml.safe_load(f) or {}
     return Config(**raw)

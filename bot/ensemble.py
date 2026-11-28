@@ -1,27 +1,26 @@
 """
-Stratégie "ensemble de tendances" avec positions partielles.
+"Ensemble" trend strategy with partial positions.
 
-Plus fine que le tout-ou-rien (100 % BTC ou 100 % EUR) :
+Finer than all-or-nothing (100% BTC or 100% EUR):
 
-1. Pour chaque crypto, on regarde sa tendance sur PLUSIEURS durées
-   (par défaut 10, 20, 50 et 100 jours). Chaque durée vote :
-   1 si le prix est au-dessus de sa moyenne, 0 sinon.
-   Score = moyenne des votes -> 0 %, 25 %, 50 %, 75 % ou 100 %.
-   Résultat : le bot entre et sort PROGRESSIVEMENT au lieu de tout jouer sur
-   un seul seuil. Une fausse alerte sur une durée ne coûte qu'un quart.
+1. For each coin, look at its trend over SEVERAL lengths (by default 10, 20,
+   50 and 100 days). Each length votes: 1 if price is above its average,
+   0 otherwise. Score = average of the votes -> 0%, 25%, 50%, 75% or 100%.
+   The bot therefore scales in and out GRADUALLY instead of betting
+   everything on one threshold. A false signal on one length costs a quarter.
 
-2. Ajustement à la volatilité (optionnel) : quand une crypto devient très
-   agitée, on en détient moins. On vise une volatilité annuelle cible
-   (ex. 60 %) ; si la crypto bouge à 120 %, on n'en garde que la moitié.
+2. Volatility targeting (optional): when a coin gets very jumpy, hold less of
+   it. We aim at a target annual volatility (e.g. 60%); if the coin runs at
+   120%, only half the position is kept.
 
-3. Le budget est partagé à parts égales entre les cryptos du panier.
-   Poids cible d'une crypto = (1 / nb cryptos) x score x ajustement volatilité.
-   Le reste est en EUR.
+3. The budget is split equally between the coins of the basket.
+   Target weight of a coin = (1 / n_coins) x score x volatility scale.
+   The rest stays in EUR.
 
-4. Pour ne pas payer des frais pour rien, on ne rééquilibre que si l'écart
-   entre la position actuelle et la cible dépasse un seuil (ex. 15 %).
+4. To avoid paying fees for nothing, we only rebalance when the gap between
+   the current and the target position exceeds a threshold (e.g. 15%).
 
-Comme JumpStrategy, ce module ne parle jamais à Kraken.
+Like JumpStrategy, this module never talks to Kraken.
 """
 
 import numpy as np
@@ -34,19 +33,18 @@ class EnsembleStrategy:
         self.cfg = cfg
         e = cfg.ensemble
         self.horizons_h = np.array([d * 24 for d in e.horizons_days], dtype=float)
-        self.ema: np.ndarray | None = None  # (nb horizons, nb cryptos) sur log(prix)
-        self.var: np.ndarray | None = None  # variance lissée des rendements par bougie
+        self.ema: np.ndarray | None = None  # (n_horizons, n_coins), on log(price)
+        self.var: np.ndarray | None = None  # smoothed variance of returns, per hour
         self.prev_logp: np.ndarray | None = None
         self.hours_seen = 0.0
         self.is_decision_bar = True
 
-    # ------------------------------------------------------------------
     def _alphas(self, bar_hours: float) -> np.ndarray:
         n = np.maximum(1.0, self.horizons_h / bar_hours)
         return (2 / (n + 1))[:, None]
 
     def on_bar(self, closes: np.ndarray, bar_open_time=None, bar_hours: float | None = None) -> None:
-        """Une bougie clôturée. bar_hours permet d'échauffer avec des bougies 4 h."""
+        """One closed bar. bar_hours allows warming up with longer bars."""
         bh = bar_hours or self.cfg.bar_hours
         logp = np.log(np.asarray(closes, dtype=float))
         if self.ema is None:
@@ -54,7 +52,7 @@ class EnsembleStrategy:
             self.var = np.full(len(logp), np.nan)
         else:
             self.ema += self._alphas(bh) * (logp - self.ema)
-            # Volatilité : variance lissée sur ~30 jours, ramenée à l'heure.
+            # Volatility: variance smoothed over ~30 days, normalised per hour.
             r2 = (logp - self.prev_logp) ** 2 / bh
             a = 2 / (max(1.0, 30 * 24 / bh) + 1)
             self.var = np.where(np.isnan(self.var), r2, self.var + a * (r2 - self.var))
@@ -72,14 +70,12 @@ class EnsembleStrategy:
     def ready(self) -> bool:
         return self.hours_seen >= self.horizons_h.max()
 
-    # ------------------------------------------------------------------
     def target_weights(self) -> tuple[np.ndarray, str]:
-        """Poids cible de chaque crypto (somme <= 1, le reste en EUR)."""
+        """Target weight of each coin (sum <= 1, the rest in EUR)."""
         e = self.cfg.ensemble
         coins = self.cfg.coins
         n = len(coins)
-        votes = self.prev_logp[None, :] > self.ema * 1  # (horizons, cryptos)
-        votes = votes & (self.prev_logp[None, :] - self.ema > e.buffer)
+        votes = self.prev_logp[None, :] - self.ema > e.buffer  # (horizons, coins)
         score = votes.mean(axis=0)
 
         scale = np.ones(n)
@@ -88,5 +84,13 @@ class EnsembleStrategy:
             scale = np.clip(e.target_vol / np.maximum(ann_vol, 1e-9), 0, 1)
 
         w = score * scale / n
-        parts = [f"{c} {s:.0%}" + (f"×{k:.2f}" if e.target_vol else "") for c, s, k in zip(coins, score, scale)]
-        return w, "tendance : " + ", ".join(parts)
+        parts = [f"{c} {s:.0%}" + (f"x{k:.2f}" if e.target_vol else "") for c, s, k in zip(coins, score, scale)]
+        return w, "trend: " + ", ".join(parts)
+
+
+def needs_rebalance(target: np.ndarray, current: np.ndarray, threshold: float) -> bool:
+    """Should orders be placed? Yes if a position is further than the threshold
+    from its target, or if everything must be sold (target at zero)."""
+    if np.max(np.abs(target - current)) > threshold:
+        return True
+    return bool((target == 0).all() and current.sum() > 0.01)

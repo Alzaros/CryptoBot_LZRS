@@ -1,4 +1,4 @@
-"""Tests du chargement des données (sans réseau)."""
+"""Data loading tests (no network)."""
 
 import pandas as pd
 

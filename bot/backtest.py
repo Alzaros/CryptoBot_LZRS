@@ -1,16 +1,16 @@
 """
-Backtest : rejoue la stratégie sur l'historique, bougie par bougie.
+Backtest: replays a strategy over historical data, bar by bar.
 
-Règles pour que le résultat soit honnête :
-  - La décision est prise à la CLÔTURE d'une bougie, avec seulement les
-    données connues à ce moment-là.
-  - L'ordre est exécuté à l'OUVERTURE de la bougie suivante (pas au prix qui
-    a servi à décider : ce serait tricher).
-  - Chaque ordre paie les frais Kraken + un glissement de prix.
-  - On compare toujours avec deux références simples : garder du BTC, et
-    garder un panier équipondéré de toutes les cryptos.
+Rules that keep the result honest:
+  - Decisions are made at a bar's CLOSE, using only data known at that time.
+  - Orders are filled at the NEXT bar's OPEN (never at the price used to
+    decide: that would be cheating).
+  - Every order pays Kraken fees + price slippage.
+  - Results are always compared with two simple references: holding BTC, and
+    holding an equal-weight basket of all coins.
 """
 
+import warnings
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -23,91 +23,99 @@ from bot.strategy import CASH, JumpStrategy
 @dataclass
 class Trade:
     time: pd.Timestamp
-    side: str  # "buy" ou "sell"
+    side: str  # "buy", "sell" or "swap"
     coin: str
     price: float
-    value_eur: float  # valeur échangée, avant frais
+    value_eur: float  # traded value, before fees
     reason: str
 
 
 @dataclass
 class BacktestResult:
-    equity: pd.Series  # valeur du portefeuille à chaque bougie
+    equity: pd.Series  # portfolio value at each bar
     trades: list[Trade] = field(default_factory=list)
     benchmarks: dict[str, pd.Series] = field(default_factory=dict)
-    halted_at: pd.Timestamp | None = None  # date de déclenchement du garde-fou
-    cash_share: float = 0.0  # part du temps passée en EUR (mode refuge)
+    halted_at: pd.Timestamp | None = None  # when the drawdown guard fired
+    cash_share: float = 0.0  # share of time spent in EUR
 
-    # --- Statistiques ---------------------------------------------------
+    # --- Statistics -------------------------------------------------------
     @staticmethod
     def _stats(curve: pd.Series) -> dict:
         years = (curve.index[-1] - curve.index[0]).total_seconds() / (365.25 * 86400)
         total = curve.iloc[-1] / curve.iloc[0] - 1
         cagr = (1 + total) ** (1 / years) - 1 if years > 0 and total > -1 else float("nan")
         drawdown = (curve / curve.cummax() - 1).min()
-        return {"rendement": total, "par_an": cagr, "pire_baisse": drawdown}
+        return {"return": total, "cagr": cagr, "max_drawdown": drawdown}
 
     def summary(self) -> str:
         lines = []
         start, end = self.equity.index[0], self.equity.index[-1]
-        lines.append(f"Période : {start:%Y-%m-%d} -> {end:%Y-%m-%d}")
-        lines.append(f"Capital : {self.equity.iloc[0]:.2f} -> {self.equity.iloc[-1]:.2f}")
-        lines.append(f"Ordres passés : {len(self.trades)}  |  temps passé en EUR : {self.cash_share:.0%}")
-        kinds = {}
+        lines.append(f"Period : {start:%Y-%m-%d} -> {end:%Y-%m-%d}")
+        lines.append(f"Capital: {self.equity.iloc[0]:.2f} -> {self.equity.iloc[-1]:.2f}")
+        lines.append(f"Orders : {len(self.trades)}  |  time in EUR: {self.cash_share:.0%}")
+        kinds: dict[str, int] = {}
         for t in self.trades:
-            k = t.reason.split(" :")[0].split(" ")[0]  # "saut", "mode", "entrée", "garde-fou"
+            k = t.reason.split(":")[0].split(" ")[0]  # "entry", "jump", "safe", "guard", "trend"...
             kinds[k] = kinds.get(k, 0) + 1
         if kinds:
-            lines.append("Ordres par motif : " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
+            lines.append("Orders by reason: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
         if self.halted_at is not None:
-            lines.append(f"⚠️ Garde-fou déclenché le {self.halted_at:%Y-%m-%d %H:%M}")
+            lines.append(f"⚠️ Drawdown guard fired on {self.halted_at:%Y-%m-%d %H:%M}")
         lines.append("")
-        lines.append(f"{'':<22}{'Rendement':>11}{'Par an':>10}{'Pire baisse':>13}")
-        rows = {"Stratégie": self.equity, **self.benchmarks}
+        lines.append(f"{'':<22}{'Return':>11}{'Per year':>10}{'Max DD':>10}")
+        rows = {"Strategy": self.equity, **self.benchmarks}
         for name, curve in rows.items():
             st = self._stats(curve)
-            lines.append(
-                f"{name:<22}{st['rendement']:>+11.1%}{st['par_an']:>+10.1%}{st['pire_baisse']:>+13.1%}"
-            )
+            lines.append(f"{name:<22}{st['return']:>+11.1%}{st['cagr']:>+10.1%}{st['max_drawdown']:>+10.1%}")
         return "\n".join(lines)
 
     def yearly(self) -> pd.DataFrame:
-        """Rendement de chaque année civile, pour la stratégie et les références."""
-        curves = pd.DataFrame({"Stratégie": self.equity, **self.benchmarks})
+        """Return of each calendar year, for the strategy and the references."""
+        curves = pd.DataFrame({"Strategy": self.equity, **self.benchmarks})
         last = curves.groupby(curves.index.year).last()
-        first_value = curves.iloc[0]
         prev = last.shift(1)
-        prev.iloc[0] = first_value
+        prev.iloc[0] = curves.iloc[0]
         return last / prev - 1
 
     def stats(self) -> dict:
         st = self._stats(self.equity)
-        st["ordres"] = len(self.trades)
-        st["temps_eur"] = self.cash_share
+        st["orders"] = len(self.trades)
+        st["cash_time"] = self.cash_share
         return st
 
 
-def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
-    """Lance le backtest.
+def _add_benchmarks(result: BacktestResult, cfg: Config, o: np.ndarray, c: np.ndarray, keep: float) -> None:
+    """References: buy at the start and never touch again (one order paid)."""
+    times = result.equity.index
+    cap = cfg.backtest.initial_capital
+    first_buy = o[1] if len(o) > 1 else c[0]
+    if "BTC" in cfg.coins:
+        i = cfg.coins.index("BTC")
+        result.benchmarks["Hold BTC"] = pd.Series(cap * keep * c[:, i] / first_buy[i], index=times)
+    result.benchmarks["Hold basket"] = pd.Series((c / first_buy).mean(axis=1) * cap * keep, index=times)
 
-    opens / closes : tableaux (une ligne par bougie, une colonne par crypto,
-                     colonnes dans l'ordre de cfg.coins), index = dates.
+
+def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
+    """Backtest of the "jump" strategy (all-in on one coin, or all in EUR).
+
+    opens / closes: one row per bar, one column per coin (in cfg.coins order),
+                    indexed by timestamp.
     """
     coins = cfg.coins
     if list(closes.columns) != coins or list(opens.columns) != coins:
-        raise ValueError("les colonnes doivent correspondre exactement à cfg.coins")
+        raise ValueError("columns must match cfg.coins exactly")
     if len(closes) < 3:
-        raise ValueError("pas assez de bougies")
+        raise ValueError("not enough bars")
 
     o = opens.to_numpy(dtype=float)
     c = closes.to_numpy(dtype=float)
     times = closes.index
-    keep = 1 - cfg.costs.fee_rate - cfg.costs.slippage  # fraction conservée après un ordre
+    keep = 1 - cfg.costs.fee_rate - cfg.costs.slippage  # fraction kept after one order
 
     strat = JumpStrategy(cfg)
     cash = cfg.backtest.initial_capital
     holding: int | None = CASH
-    qty = 0.0  # quantité de la crypto détenue
+    qty = 0.0  # quantity of the coin held
     bars_since_trade = np.inf
     peak = cash
     halted_at = None
@@ -116,21 +124,21 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
     bars_in_cash = 0
 
     for t in range(len(c)):
-        # Valeur du portefeuille à la clôture de la bougie t.
+        # Portfolio value at the close of bar t.
         value = cash if holding is CASH else qty * c[t, holding]
         equity[t] = value
         bars_in_cash += holding is CASH
         peak = max(peak, value)
 
         if t == len(c) - 1 or halted_at is not None:
-            continue  # dernière bougie, ou bot arrêté : plus d'ordres
+            continue  # last bar, or bot halted: no more orders
 
         strat.on_bar(c[t], times[t])
         bars_since_trade += 1
 
-        # Garde-fou : trop de pertes depuis le plus haut -> tout en EUR et arrêt.
+        # Drawdown guard: too much loss since the peak -> everything to EUR and stop.
         if value < peak * (1 - cfg.risk.max_drawdown):
-            target, reason = CASH, f"garde-fou : baisse de {value / peak - 1:.1%} depuis le plus haut"
+            target, reason = CASH, f"guard: {value / peak - 1:.1%} below peak"
             halted_at = times[t]
         else:
             d = strat.decide(holding, bars_since_trade)
@@ -139,10 +147,10 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
         if target == holding:
             continue
 
-        # Exécution à l'ouverture de la bougie suivante.
+        # Fill at the next bar's open.
         fill_time = times[t + 1]
         if holding is not CASH and target is not CASH and strat.is_direct(holding, target):
-            # Échange direct (ex. SOL -> BTC) : un seul ordre.
+            # Direct pair (e.g. SOL -> BTC): a single order.
             gross = qty * o[t + 1, holding]
             trades.append(Trade(fill_time, "swap", f"{coins[holding]}>{coins[target]}", o[t + 1, target], gross, reason))
             qty = gross * (1 - strat.cost_direct) / o[t + 1, target]
@@ -161,47 +169,41 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
             cash, holding = 0.0, target
         bars_since_trade = 0
 
-    result = BacktestResult(
-        pd.Series(equity, index=times), trades, halted_at=halted_at, cash_share=bars_in_cash / len(c)
-    )
-
-    # Références : acheter au début et ne plus toucher (un seul ordre payé).
-    cap = cfg.backtest.initial_capital
-    first_buy = o[1] if len(o) > 1 else c[0]
-    if "BTC" in coins:
-        i = coins.index("BTC")
-        result.benchmarks["Garder du BTC"] = pd.Series(cap * keep * c[:, i] / first_buy[i], index=times)
-    basket = (c / first_buy).mean(axis=1) * cap * keep
-    result.benchmarks["Garder le panier"] = pd.Series(basket, index=times)
+    result = BacktestResult(pd.Series(equity, index=times), trades, halted_at=halted_at,
+                            cash_share=bars_in_cash / len(c))
+    _add_benchmarks(result, cfg, o, c, keep)
     return result
 
 
 def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
-    """Backtest de la stratégie "ensemble" (positions partielles dans plusieurs cryptos).
+    """Backtest of weight-based strategies ("ensemble", "rotation"):
+    partial positions in several coins at once.
 
-    Mêmes règles d'honnêteté : décision à la clôture, exécution à l'ouverture
-    suivante, frais + glissement sur chaque montant échangé.
+    Same honesty rules: decide at the close, fill at the next open, fees +
+    slippage on every traded amount.
     """
-    from bot.ensemble import EnsembleStrategy
+    from bot.ensemble import EnsembleStrategy, needs_rebalance
+    from bot.rotation import RotationStrategy
 
     coins = cfg.coins
     if list(closes.columns) != coins or list(opens.columns) != coins:
-        raise ValueError("les colonnes doivent correspondre exactement à cfg.coins")
+        raise ValueError("columns must match cfg.coins exactly")
     o = opens.to_numpy(dtype=float)
     c = closes.to_numpy(dtype=float)
     times = closes.index
     cost = cfg.costs.fee_rate + cfg.costs.slippage
-    thr = cfg.ensemble.rebalance_threshold
-    if thr >= 1 / len(coins):
-        import warnings
-
+    if cfg.strategy_type == "rotation":
+        strat_cls, thr, max_w = RotationStrategy, cfg.rotation.rebalance_threshold, 1 / cfg.rotation.top_n
+    else:
+        strat_cls, thr, max_w = EnsembleStrategy, cfg.ensemble.rebalance_threshold, 1 / len(coins)
+    if thr >= max_w:
         warnings.warn(
-            f"rebalance_threshold={thr} >= 1/{len(coins)} : aucune crypto ne peut dépasser "
-            f"{1 / len(coins):.0%} du portefeuille, le bot ne passera jamais d'ordre",
+            f"rebalance_threshold={thr} >= {max_w:.0%}: no coin can exceed {max_w:.0%} of the "
+            "portfolio, so the bot will never place an order",
             stacklevel=2,
         )
 
-    strat = EnsembleStrategy(cfg)
+    strat = strat_cls(cfg)
     cash = cfg.backtest.initial_capital
     qty = np.zeros(len(coins))
     peak = cash
@@ -220,7 +222,7 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
 
         strat.on_bar(c[t], times[t])
         if value < peak * (1 - cfg.risk.max_drawdown):
-            target, reason = np.zeros(len(coins)), f"garde-fou : baisse de {value / peak - 1:.1%} depuis le plus haut"
+            target, reason = np.zeros(len(coins)), f"guard: {value / peak - 1:.1%} below peak"
             halted_at = times[t]
         elif strat.ready and strat.is_decision_bar:
             target, reason = strat.target_weights()
@@ -228,15 +230,15 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
             continue
 
         current = qty * c[t] / value
-        # Rééquilibrer seulement si l'écart est significatif (ou s'il faut tout vendre).
-        if np.max(np.abs(target - current)) <= thr and not (halted_at is not None or (target == 0).all() and current.sum() > 0):
+        # Only rebalance when the gap is meaningful (or when everything must be sold).
+        if halted_at is None and not needs_rebalance(target, current, thr):
             continue
 
-        # Exécution à l'ouverture suivante : d'abord les ventes, puis les achats.
+        # Fill at the next open: sells first, then buys.
         price = o[t + 1]
         value_open = cash + float(qty @ price)
         delta_val = target * value_open - qty * price
-        for i in np.argsort(delta_val):  # ventes (négatives) d'abord
+        for i in np.argsort(delta_val):  # sells (negative) first
             dv = delta_val[i]
             if abs(dv) < 1e-9 or (dv > 0 and cash <= 0):
                 continue
@@ -251,21 +253,14 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
                 cash -= spend
                 trades.append(Trade(times[t + 1], "buy", coins[i], price[i], spend, reason))
 
-    result = BacktestResult(
-        pd.Series(equity, index=times), trades, halted_at=halted_at, cash_share=cash_weight_sum / len(c)
-    )
-    keep = 1 - cost
-    cap = cfg.backtest.initial_capital
-    first_buy = o[1]
-    if "BTC" in coins:
-        i = coins.index("BTC")
-        result.benchmarks["Garder du BTC"] = pd.Series(cap * keep * c[:, i] / first_buy[i], index=times)
-    result.benchmarks["Garder le panier"] = pd.Series((c / first_buy).mean(axis=1) * cap * keep, index=times)
+    result = BacktestResult(pd.Series(equity, index=times), trades, halted_at=halted_at,
+                            cash_share=cash_weight_sum / len(c))
+    _add_benchmarks(result, cfg, o, c, 1 - cost)
     return result
 
 
 def backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
-    """Lance le bon backtest selon cfg.strategy_type."""
-    if cfg.strategy_type == "ensemble":
+    """Run the right backtest for cfg.strategy_type."""
+    if cfg.strategy_type in ("ensemble", "rotation"):
         return run_backtest_weights(cfg, opens, closes)
     return run_backtest(cfg, opens, closes)

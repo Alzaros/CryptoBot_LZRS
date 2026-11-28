@@ -1,13 +1,12 @@
 """
-Compare plusieurs réglages d'un coup (garde-fou désactivé pour juger la
-stratégie elle-même). Affiche un tableau trié du meilleur au pire.
+Compare many settings of the "jump" strategy at once (drawdown guard off,
+to judge the strategy itself).
 
     python -m scripts.sweep
     python -m scripts.sweep --start 2024-01-01
 
-Attention au piège : le meilleur réglage sur le passé n'est pas forcément
-bon pour l'avenir. Un réglage fiable est bon sur PLUSIEURS périodes, pas
-seulement sur l'ensemble. Vérifie-le ensuite avec run_backtest --yearly.
+Beware: the best setting on past data is not necessarily good in the future.
+A reliable setting is good over SEVERAL periods, not just overall.
 """
 
 import argparse
@@ -18,6 +17,7 @@ import pandas as pd
 from bot.backtest import run_backtest
 from bot.config import load_config
 from bot.data import load_prices
+from scripts.sweep_common import fmt
 
 MODES = ["reversion", "momentum"]
 EMA_HOURS = [24, 72, 168, 336]
@@ -35,6 +35,7 @@ def main() -> None:
     args = p.parse_args()
 
     base = load_config(args.config)
+    base.strategy_type = "jump"
     opens, closes = load_prices(base.coins, base.timeframe, args.source, args.data_dir)
     opens, closes = opens.loc[args.start : args.end], closes.loc[args.start : args.end]
 
@@ -47,26 +48,19 @@ def main() -> None:
         cfg.strategy.jump_margin, cfg.strategy.safe_mode = margin, safe
         r = run_backtest(cfg, opens, closes)
         st = r.stats()
-        years = r.yearly()["Stratégie"]
-        rows.append({
-            "mode": mode, "ema_h": ema, "marge": margin, "refuge": "oui" if safe else "non",
-            "rendement": st["rendement"], "par_an": st["par_an"], "pire_baisse": st["pire_baisse"],
-            "pire_annee": years.min(), "ordres": st["ordres"], "temps_eur": st["temps_eur"],
-        })
-        print(f"\r{i}/{len(combos)} réglages testés", end="", flush=True)
+        rows.append({"mode": mode, "ema_h": ema, "margin": margin, "safe": safe, **st,
+                     "worst_year": r.yearly()["Strategy"].min()})
+        print(f"\r{i}/{len(combos)} settings tested", end="", flush=True)
     print("\n")
 
-    df = pd.DataFrame(rows).sort_values("par_an", ascending=False)
-    pct = ["rendement", "par_an", "pire_baisse", "pire_annee", "temps_eur"]
-    out = df.copy()
-    for col in pct:
-        out[col] = out[col].map(lambda x: f"{x:+.1%}" if col != "temps_eur" else f"{x:.0%}")
+    df = pd.DataFrame(rows).sort_values("cagr", ascending=False)
+    out = fmt(df)
+    out["worst_year"] = df["worst_year"].map(lambda x: f"{x:+.1%}")
     print(out.to_string(index=False))
-
-    print("\nRéférences sur la même période :")
+    print("\nReferences over the same period:")
     for name, curve in r.benchmarks.items():
         st = r._stats(curve)
-        print(f"  {name:<18} rendement {st['rendement']:+.1%}  par an {st['par_an']:+.1%}  pire baisse {st['pire_baisse']:+.1%}")
+        print(f"  {name:<14} return {st['return']:+.1%}  per year {st['cagr']:+.1%}  max DD {st['max_drawdown']:+.1%}")
 
 
 if __name__ == "__main__":
