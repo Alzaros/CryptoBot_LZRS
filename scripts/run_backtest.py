@@ -35,6 +35,7 @@ def main() -> None:
     p.add_argument("--hold", type=float, help="min_hold_hours (ex. 72)")
     p.add_argument("--safe-ema", type=float, help="market_ema_hours (ex. 1200 = 50 jours)")
     p.add_argument("--scope", choices=["basket", "coin"], help="safe_scope : refuge global ou par crypto")
+    p.add_argument("--direct", help="paires directes, ex. BTC (SOL/BTC, XRP/BTC...) ; 'none' pour aucune")
     p.add_argument("--no-fees", action="store_true", help="frais et glissement à 0 (pour voir le résultat brut)")
     p.add_argument("--coins", help="panier, ex. BTC,ETH,SOL")
     args = p.parse_args()
@@ -56,6 +57,8 @@ def main() -> None:
         cfg.strategy.market_ema_hours = args.safe_ema
     if args.scope:
         cfg.strategy.safe_scope = args.scope
+    if args.direct:
+        cfg.costs.direct_pairs = [] if args.direct == "none" else [c.strip().upper() for c in args.direct.split(",")]
     if args.no_fees:
         cfg.costs.fee_rate = cfg.costs.slippage = 0.0
     if args.coins:

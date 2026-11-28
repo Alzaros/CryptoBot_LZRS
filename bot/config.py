@@ -69,6 +69,14 @@ class CostConfig(BaseModel):
     fee_rate: float = Field(0.004, ge=0, lt=0.05)
     # Écart estimé entre le prix vu et le prix obtenu. 0.001 = 0,10 %.
     slippage: float = Field(0.001, ge=0, lt=0.05)
+    # Cryptos qui servent de "monnaie" pour des paires directes sur Kraken
+    # (ex. [BTC] : SOL/BTC, XRP/BTC, ETH/BTC...). Un saut SOL -> BTC ou
+    # BTC -> XRP coûte alors UN seul ordre au lieu de deux (vente en EUR puis
+    # achat). Un saut SOL -> XRP passe toujours par deux ordres.
+    # Vérifie les paires disponibles avec : python -m scripts.check_pairs
+    direct_pairs: list[str] = []
+    # Glissement sur ces paires directes (moins liquides que les paires EUR).
+    direct_slippage: float = Field(0.002, ge=0, lt=0.05)
 
 
 class BacktestConfig(BaseModel):

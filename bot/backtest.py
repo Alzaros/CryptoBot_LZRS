@@ -141,6 +141,13 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
 
         # Exécution à l'ouverture de la bougie suivante.
         fill_time = times[t + 1]
+        if holding is not CASH and target is not CASH and strat.is_direct(holding, target):
+            # Échange direct (ex. SOL -> BTC) : un seul ordre.
+            gross = qty * o[t + 1, holding]
+            trades.append(Trade(fill_time, "swap", f"{coins[holding]}>{coins[target]}", o[t + 1, target], gross, reason))
+            qty = gross * (1 - strat.cost_direct) / o[t + 1, target]
+            holding, bars_since_trade = target, 0
+            continue
         if holding is not CASH:
             price = o[t + 1, holding]
             gross = qty * price

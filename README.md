@@ -32,6 +32,7 @@ bot/
 scripts/
   download_data.py     télécharge l'historique
   run_backtest.py      lance un backtest (--yearly, --no-guard, --mode...)
+  check_pairs.py       liste les paires Kraken disponibles (EUR, BTC, ETH)
   sweep.py             compare plusieurs réglages d'un coup
 tests/                 tests automatiques (python -m pytest)
 ```

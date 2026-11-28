@@ -170,3 +170,18 @@ def test_single_coin_trend_follower():
     df = pd.DataFrame({"BTC": prices}, index=idx, dtype=float)
     r = run_backtest(cfg, df, df)
     assert [t.side for t in r.trades][-1] == "sell"  # sorti en EUR pendant le krach
+
+
+def test_direct_pair_jump_costs_one_order():
+    rows = [[100, 100, 100]] * 5 + [[100, 50, 100]] + [[100, 50, 100]] * 3
+    base = {"fee_rate": 0.01, "slippage": 0.0, "direct_slippage": 0.0}
+    results = {}
+    for direct in ([], ["BTC"]):
+        cfg = make_cfg()
+        cfg.costs = cfg.costs.model_copy(update={**base, "direct_pairs": direct})
+        # On démarre en BTC : premier achat = BTC (toutes égales -> indice 0)
+        r = run_backtest(cfg, frame(rows), frame(rows))
+        results[bool(direct)] = r
+    assert any(t.side == "swap" for t in results[True].trades)
+    assert not any(t.side == "swap" for t in results[False].trades)
+    assert results[True].equity.iloc[-1] > results[False].equity.iloc[-1]

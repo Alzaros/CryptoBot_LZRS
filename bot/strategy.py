@@ -63,6 +63,8 @@ class JumpStrategy:
 
         # Coût d'un ordre (frais + glissement), en fraction.
         self.cost_per_order = cfg.costs.fee_rate + cfg.costs.slippage
+        self.cost_direct = cfg.costs.fee_rate + cfg.costs.direct_slippage
+        self.direct = {c.upper() for c in cfg.costs.direct_pairs}
 
         # État interne (mis à jour à chaque bougie).
         self.ema_short: np.ndarray | None = None
@@ -160,9 +162,10 @@ class JumpStrategy:
         advantage[holding] = -np.inf
         if not np.isfinite(advantage).any():  # aucun autre candidat
             return Decision(holding, f"on garde {coins[holding]} (pas d'autre candidat)")
-        best = int(np.argmax(advantage))
-        jump_cost = 2 * self.cost_per_order  # vente + achat
-        needed = jump_cost + s.jump_margin
+        # Coût de chaque saut possible : 1 ordre si paire directe, sinon 2.
+        cost = np.array([self.jump_cost(holding, c) for c in range(len(coins))])
+        best = int(np.argmax(advantage - cost))
+        needed = cost[best] + s.jump_margin
 
         if advantage[best] > needed:
             return Decision(
@@ -171,3 +174,11 @@ class JumpStrategy:
                 f"> seuil {needed:.2%}",
             )
         return Decision(holding, f"on garde {coins[holding]} (meilleur avantage {advantage[best]:.2%} < {needed:.2%})")
+
+    def is_direct(self, a: int, b: int) -> bool:
+        """Existe-t-il une paire directe entre les cryptos a et b ?"""
+        coins = self.cfg.coins
+        return coins[a] in self.direct or coins[b] in self.direct
+
+    def jump_cost(self, a: int, b: int) -> float:
+        return self.cost_direct if self.is_direct(a, b) else 2 * self.cost_per_order
