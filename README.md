@@ -64,6 +64,8 @@ scripts/
   sweep_trend.py         robust search: all-or-nothing trend following
   sweep_ensemble.py      robust search: ensemble strategy
   sweep_rotation.py      robust search: rotation strategy (+ per-parameter analysis)
+  walk_forward.py        walk-forward validation of the ensemble settings
+  core_satellite.py      test "core + satellite" (ensemble + small momentum sleeve)
 deploy/
   krakenbot.service      systemd unit for the bot
   krakenbot-watchdog.service / .timer
@@ -105,6 +107,38 @@ representative.
 
 Every result is compared with **holding BTC** and **holding the basket**. A
 strategy that doesn't beat them isn't worth paying fees for.
+
+Metrics printed for each curve: return, per-year return, max drawdown,
+**DD days** (longest time below a previous peak), **Sharpe** and **Sortino**
+(return per unit of risk, from daily returns), **Calmar** (per-year return /
+max drawdown) and **Win mo** (share of months with a gain).
+
+### Walk-forward validation
+
+```bash
+python -m scripts.walk_forward --coins BTC,ETH,SOL,XRP            # train 18 months, test 6
+python -m scripts.walk_forward --coins BTC,ETH,SOL,XRP --train 12 --test 3
+```
+
+On each rolling window, the settings with the best Calmar on the train months
+are picked, and only their result on the following, unseen test months is
+kept. The chained test slices form an "out-of-sample" curve, compared with
+the fixed settings of `config.yaml` and with holding BTC. If both are close,
+the chosen settings were not just lucky.
+
+### Core + satellite (experimental, off in the bot)
+
+```bash
+python -m scripts.download_data --coins BTC,ETH,SOL,XRP,ADA,DOT,LINK,LTC,AVAX,DOGE,ATOM,BCH
+python -m scripts.core_satellite
+```
+
+Core (80-90%): the ensemble on the coins of `config.yaml`. Satellite
+(10-20%): rotation momentum holding only the strongest coin of 12, with an
+optional trailing stop (`rotation.trailing_stop`, also `--trailing` in
+`run_backtest`). The satellite tries to ride a big rally while it can cost at
+most its own share. The script compares every mix with the core alone, over
+both periods and with walk-forward. The running bot does not use it.
 
 ## Running the paper bot
 

@@ -41,11 +41,7 @@ class BacktestResult:
     # --- Statistics -------------------------------------------------------
     @staticmethod
     def _stats(curve: pd.Series) -> dict:
-        years = (curve.index[-1] - curve.index[0]).total_seconds() / (365.25 * 86400)
-        total = curve.iloc[-1] / curve.iloc[0] - 1
-        cagr = (1 + total) ** (1 / years) - 1 if years > 0 and total > -1 else float("nan")
-        drawdown = (curve / curve.cummax() - 1).min()
-        return {"return": total, "cagr": cagr, "max_drawdown": drawdown}
+        return curve_stats(curve)
 
     def summary(self) -> str:
         lines = []
@@ -62,11 +58,16 @@ class BacktestResult:
         if self.halted_at is not None:
             lines.append(f"⚠️ Drawdown guard fired on {self.halted_at:%Y-%m-%d %H:%M}")
         lines.append("")
-        lines.append(f"{'':<22}{'Return':>11}{'Per year':>10}{'Max DD':>10}")
+        lines.append(f"{'':<14}{'Return':>9}{'Per yr':>8}{'Max DD':>8}{'DD days':>8}{'Sharpe':>7}"
+                     f"{'Sortino':>8}{'Calmar':>7}{'Win mo':>7}")
         rows = {"Strategy": self.equity, **self.benchmarks}
         for name, curve in rows.items():
             st = self._stats(curve)
-            lines.append(f"{name:<22}{st['return']:>+11.1%}{st['cagr']:>+10.1%}{st['max_drawdown']:>+10.1%}")
+            lines.append(f"{name:<14}{st['return']:>+9.0%}{st['cagr']:>+8.1%}{st['max_drawdown']:>+8.0%}"
+                         f"{st['dd_days']:>8.0f}{st['sharpe']:>7.2f}{st['sortino']:>8.2f}{st['calmar']:>7.2f}"
+                         f"{st['win_months']:>7.0%}")
+        lines.append("DD days = longest time below a previous peak; Calmar = per-year return / max drawdown;")
+        lines.append("Win mo = share of months with a gain. Sharpe/Sortino from daily returns, annualised.")
         return "\n".join(lines)
 
     def yearly(self) -> pd.DataFrame:
@@ -82,6 +83,42 @@ class BacktestResult:
         st["orders"] = len(self.trades)
         st["cash_time"] = self.cash_share
         return st
+
+
+def curve_stats(curve: pd.Series) -> dict:
+    """Performance and risk metrics of an equity curve."""
+    years = (curve.index[-1] - curve.index[0]).total_seconds() / (365.25 * 86400)
+    total = curve.iloc[-1] / curve.iloc[0] - 1
+    cagr = (1 + total) ** (1 / years) - 1 if years > 0 and total > -1 else float("nan")
+    underwater = curve / curve.cummax() - 1
+    max_dd = underwater.min()
+
+    daily = curve.resample("1D").last().dropna()
+    rets = daily.pct_change().dropna()
+    sd = rets.std()
+    sharpe = rets.mean() / sd * np.sqrt(365) if sd > 0 else 0.0
+    downside = rets[rets < 0].std()
+    sortino = rets.mean() / downside * np.sqrt(365) if downside and downside > 0 else 0.0
+
+    # Longest stretch (in days) spent below a previous peak.
+    below = (daily / daily.cummax() - 1) < -1e-9
+    longest, start = 0.0, None
+    for t, b in below.items():
+        if b and start is None:
+            start = t
+        elif not b and start is not None:
+            longest = max(longest, (t - start).days)
+            start = None
+    if start is not None:
+        longest = max(longest, (daily.index[-1] - start).days)
+
+    monthly = curve.resample("ME").last().pct_change().dropna()
+    return {
+        "return": total, "cagr": cagr, "max_drawdown": max_dd, "dd_days": longest,
+        "sharpe": float(sharpe), "sortino": float(sortino),
+        "calmar": cagr / abs(max_dd) if max_dd < 0 and np.isfinite(cagr) else 0.0,
+        "win_months": float((monthly > 0).mean()) if len(monthly) else 0.0,
+    }
 
 
 def _add_benchmarks(result: BacktestResult, cfg: Config, o: np.ndarray, c: np.ndarray, keep: float) -> None:

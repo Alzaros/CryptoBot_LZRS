@@ -265,3 +265,44 @@ def test_ensemble_btc_filter_blocks_altcoins_when_btc_is_weak():
         s.on_bar(np.array([100.0 * 0.98 ** i, 100.0 * 1.03 ** i, 100.0 * 1.03 ** i]))  # BTC down, alts up
     w, reason = s.target_weights()
     assert w.sum() == 0 and "BTC filter" in reason
+
+
+def test_rotation_trailing_stop_sells_between_decisions():
+    # Weekly decisions, so only the stop can sell ETH mid-week.
+    cfg = rot_cfg(trailing_stop=0.10, decision_every_hours=168)
+    s = RotationStrategy(cfg)
+    t0 = pd.Timestamp("2024-01-03 23:00", tz="UTC")  # bar closing at a weekly boundary (Thu 00:00)
+    for i in range(10):
+        s.on_bar(np.array([100.0, 100.0 * 1.05 ** i, 100.0]), t0 - pd.Timedelta(hours=9 - i), 1)
+    assert s.is_decision_bar
+    w, _ = s.target_weights()
+    assert w.tolist() == [0.0, 1.0, 0.0]
+    peak = 100.0 * 1.05 ** 9
+    s.on_bar(np.array([100.0, peak * 0.95, 100.0]), t0 + pd.Timedelta(hours=1), 1)
+    assert not s.is_decision_bar  # -5%: no stop
+    s.on_bar(np.array([100.0, peak * 0.85, 100.0]), t0 + pd.Timedelta(hours=2), 1)
+    assert s.is_decision_bar and s.stop_only
+    w, reason = s.target_weights()
+    assert w.sum() == 0 and "trailing stop" in reason
+
+
+def test_curve_stats_basic():
+    from bot.backtest import curve_stats
+    idx = pd.date_range("2024-01-01", periods=366, freq="1D", tz="UTC")
+    curve = pd.Series(np.linspace(100, 200, 366), idx)
+    curve.iloc[100:150] = curve.iloc[99] * 0.9  # a 50-day dip
+    st = curve_stats(curve)
+    assert st["return"] == pytest.approx(1.0)
+    assert st["max_drawdown"] == pytest.approx(-0.1, abs=1e-6)
+    assert st["dd_days"] >= 50 and st["sharpe"] > 0 and st["calmar"] > 0
+
+
+def test_walk_forward_picks_best_on_train_and_chains_test():
+    from scripts.walk_forward import walk_forward
+    idx = pd.date_range("2022-01-01", "2024-12-31", freq="1D", tz="UTC")
+    good = pd.Series(np.linspace(1, 3, len(idx)), idx)
+    bad = pd.Series(np.linspace(1, 0.5, len(idx)), idx)
+    oos, choices = walk_forward({"good": good, "bad": bad}, train_months=12, test_months=6)
+    assert set(choices["picked"]) == {"good"}
+    start = oos.index[0]
+    assert oos.iloc[-1] / oos.iloc[0] == pytest.approx(good.iloc[-1] / good.loc[start])

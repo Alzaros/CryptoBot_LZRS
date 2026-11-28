@@ -9,6 +9,9 @@ How it works (the most studied approach in crypto):
    above its 100-day average). If fewer than N coins qualify, the remaining
    share stays in EUR. In a bear market the bot is therefore fully in EUR.
 4. Optional: scale down coins that are too volatile (volatility target).
+5. Optional: trailing stop. A held coin that falls X% from its best close
+   since it was bought is sold right away (without waiting for the weekly
+   decision) and stays out until the next scheduled decision.
 
 Same interface as EnsembleStrategy: used by both the backtest and the bot.
 """
@@ -30,6 +33,11 @@ class RotationStrategy:
         self.prev_logp: np.ndarray | None = None
         self.hours_seen = 0.0
         self.is_decision_bar = True
+        # Trailing stop state.
+        self.last_weights: np.ndarray | None = None
+        self.peak: np.ndarray | None = None  # best close since entry (held coins)
+        self.stopped: set[int] = set()
+        self.stop_only = False  # this decision bar was triggered by a stop alone
 
     @staticmethod
     def _alpha(hours, bar_hours):
@@ -54,16 +62,58 @@ class RotationStrategy:
 
         every = self.cfg.rotation.decision_every_hours
         if bar_open_time is None or every <= bh:
-            self.is_decision_bar = True
+            scheduled = True
         else:
             close_ts = bar_open_time.timestamp() + bh * 3600
-            self.is_decision_bar = round(close_ts) % round(every * 3600) == 0
+            scheduled = round(close_ts) % round(every * 3600) == 0
+
+        new_stop = self._check_stops(np.asarray(closes, dtype=float))
+        self.is_decision_bar = scheduled or new_stop
+        self.stop_only = new_stop and not scheduled
+
+    def _check_stops(self, closes: np.ndarray) -> bool:
+        """Update the peaks of held coins; True if a stop was just hit."""
+        ts = self.cfg.rotation.trailing_stop
+        if not ts or self.last_weights is None:
+            return False
+        hit = False
+        for i in np.flatnonzero(self.last_weights > 0):
+            self.peak[i] = max(self.peak[i], closes[i])
+            if i not in self.stopped and closes[i] < self.peak[i] * (1 - ts):
+                self.stopped.add(i)
+                hit = True
+        return hit
 
     @property
     def ready(self) -> bool:
         return self.hours_seen >= max(self.mom_h.max(), self.trend_h)
 
     def target_weights(self) -> tuple[np.ndarray, str]:
+        coins = self.cfg.coins
+        if self.stop_only:
+            # Stop hit between two scheduled decisions: only sell the stopped
+            # coins, keep the others as they are.
+            w = self.last_weights.copy()
+            w[list(self.stopped)] = 0.0
+            self._remember(w)
+            names = ", ".join(coins[i] for i in sorted(self.stopped))
+            return w, f"trailing stop: {names} fell {self.cfg.rotation.trailing_stop:.0%} from its peak"
+        self.stopped.clear()
+        w, reason = self._rank()
+        self._remember(w)
+        return w, reason
+
+    def _remember(self, w: np.ndarray) -> None:
+        """Keep the target and reset the peak of newly bought coins."""
+        closes = np.exp(self.prev_logp)
+        if self.peak is None:
+            self.peak = closes.copy()
+        before = self.last_weights if self.last_weights is not None else np.zeros_like(w)
+        new = (w > 0) & (before == 0)
+        self.peak = np.where(new, closes, self.peak)
+        self.last_weights = w.copy()
+
+    def _rank(self) -> tuple[np.ndarray, str]:
         r = self.cfg.rotation
         coins = self.cfg.coins
         score = (self.prev_logp[None, :] - self.ema_mom).mean(axis=0)

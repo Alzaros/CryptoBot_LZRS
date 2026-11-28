@@ -53,6 +53,7 @@ def main() -> None:
     p.add_argument("--top", type=int, help="rotation: number of coins held")
     p.add_argument("--lookbacks", help="rotation: momentum lengths in days, e.g. 30,90")
     p.add_argument("--trend", type=float, help="rotation: trend filter in days (0 = none)")
+    p.add_argument("--trailing", type=float, help="rotation: trailing stop, e.g. 0.2 = -20%% from peak (0 = none)")
     args = p.parse_args()
 
     cfg = load_config(args.config)
@@ -103,6 +104,8 @@ def main() -> None:
         r.lookback_days = [float(x) for x in args.lookbacks.split(",")]
     if args.trend is not None:
         r.trend_days = args.trend or None
+    if args.trailing is not None:
+        r.trailing_stop = args.trailing or None
 
     if args.demo:
         from bot.synthetic import synthetic_prices

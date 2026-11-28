@@ -101,6 +101,10 @@ class RotationConfig(BaseModel):
     rebalance_threshold: float = Field(0.1, gt=0, le=1)
     # Decision frequency (hours). 168 = once a week.
     decision_every_hours: float = Field(168, gt=0)
+    # Trailing stop: sell a held coin if it falls this much from its highest
+    # close since it was bought (0.20 = -20%). It stays out until the next
+    # scheduled decision. None = no stop.
+    trailing_stop: float | None = Field(None, gt=0, lt=1)
 
 
 class RiskConfig(BaseModel):
