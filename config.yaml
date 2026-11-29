@@ -51,7 +51,7 @@ risk:
   # Per-coin emergency exit, checked every 30 min ("LUNA" protection): sell a
   # coin that falls emergency_drop from its high of the last 24 h, then block it.
   # null = off. Test first with: python -m scripts.sweep_emergency
-  emergency_drop: null
+  emergency_drop: 0.20  # backtest 2022-2026: +193% / DD -24% (off: +206% / -26%), 7 exits
   emergency_window_hours: 24
   emergency_cooldown_hours: 72
 
