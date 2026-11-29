@@ -66,6 +66,7 @@ scripts/
   sweep_rotation.py      robust search: rotation strategy (+ per-parameter analysis)
   walk_forward.py        walk-forward validation of the ensemble settings
   core_satellite.py      test "core + satellite" (ensemble + small momentum sleeve)
+  sweep_emergency.py     test the per-coin emergency exit against the current config
 deploy/
   krakenbot.service      systemd unit for the bot
   krakenbot-watchdog.service / .timer
@@ -112,6 +113,20 @@ Metrics printed for each curve: return, per-year return, max drawdown,
 **DD days** (longest time below a previous peak), **Sharpe** and **Sortino**
 (return per unit of risk, from daily returns), **Calmar** (per-year return /
 max drawdown) and **Win mo** (share of months with a gain).
+
+### Per-coin emergency exit
+
+```bash
+python -m scripts.sweep_emergency
+python -m scripts.run_backtest --emergency 0.2
+```
+
+The strategy decides once a day, but a coin can collapse in hours (LUNA,
+FTX...). With `risk.emergency_drop` set (e.g. `0.20`), the bot checks every
+30 minutes: a held coin that falls 20% from its highest close of the last
+24 hours is sold to EUR at once, with a 🚨 Telegram alert, and blocked for
+`emergency_cooldown_hours`. The other coins are not touched. Blocks are kept
+in `state/emergency.json`, so they survive a restart, and `/status` shows them.
 
 ### Walk-forward validation
 

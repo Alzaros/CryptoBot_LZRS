@@ -306,3 +306,20 @@ def test_walk_forward_picks_best_on_train_and_chains_test():
     assert set(choices["picked"]) == {"good"}
     start = oos.index[0]
     assert oos.iloc[-1] / oos.iloc[0] == pytest.approx(good.iloc[-1] / good.loc[start])
+
+
+def test_backtest_emergency_exit_sells_only_the_crashing_coin():
+    cfg = Config(coins=COINS, timeframe="1h", strategy_type="ensemble",
+                 ensemble={"horizons_days": [0.1, 0.2], "decision_every_hours": 168, "rebalance_threshold": 0.05},
+                 risk={"max_drawdown": 0.9, "emergency_drop": 0.2, "emergency_cooldown_hours": 48},
+                 costs={"fee_rate": 0.0, "slippage": 0.0})
+    rows = [[100 * 1.01 ** i] * 3 for i in range(20)]
+    top = rows[-1][0]
+    rows += [[top * (1 - 0.05 * k), top, top] for k in range(1, 6)]  # BTC -25% in 5 h
+    rows += [[top * 0.75, top, top]] * 10
+    df = frame(rows)
+    df.index = pd.date_range("2024-01-03 23:00", periods=len(rows), freq="1h", tz="UTC") - pd.Timedelta(hours=19)
+    r = run_backtest_weights(cfg, df, df)
+    assert r.emergency_exits == 1
+    sells = [t for t in r.trades if t.side == "sell"]
+    assert sells and {t.coin for t in sells} == {"BTC"} and "emergency" in sells[0].reason

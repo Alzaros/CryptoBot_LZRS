@@ -113,6 +113,12 @@ class RiskConfig(BaseModel):
     # If the portfolio falls this much from its peak, the bot sells everything
     # to EUR and stops. 0.30 = -30%.
     max_drawdown: float = Field(0.30, gt=0, lt=1)
+    # Per-coin emergency exit, checked every bar: sell a held coin if it falls
+    # this much from its highest close of the last emergency_window_hours,
+    # then block it for emergency_cooldown_hours. None = off.
+    emergency_drop: float | None = Field(None, gt=0, lt=1)
+    emergency_window_hours: float = Field(24, gt=0)
+    emergency_cooldown_hours: float = Field(72, ge=0)
 
 
 class CostConfig(BaseModel):

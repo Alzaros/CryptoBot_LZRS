@@ -48,6 +48,12 @@ strategy:
 
 risk:
   max_drawdown: 0.30    # -30% from the peak: everything to EUR and pause the bot
+  # Per-coin emergency exit, checked every 30 min ("LUNA" protection): sell a
+  # coin that falls emergency_drop from its high of the last 24 h, then block it.
+  # null = off. Test first with: python -m scripts.sweep_emergency
+  emergency_drop: null
+  emergency_window_hours: 24
+  emergency_cooldown_hours: 72
 
 costs:
   fee_rate: 0.004       # 0.40% per order (Kraken taker fee, low volume)

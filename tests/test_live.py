@@ -39,9 +39,9 @@ def make_prices(path):
     return pd.DataFrame({"BTC": path, "ETH": np.array(path) * 0.05}, index=idx)
 
 
-def make_bot(tmp_path, closes, **risk):
+def make_bot(tmp_path, closes, every=0.5, **risk):
     cfg = Config(coins=COINS, strategy_type="ensemble",
-                 ensemble={"horizons_days": [1, 2], "decision_every_hours": 0.5, "rebalance_threshold": 0.1},
+                 ensemble={"horizons_days": [1, 2], "decision_every_hours": every, "rebalance_threshold": 0.1},
                  risk=risk or {"max_drawdown": 0.3})
     broker = PaperBroker(cfg, tmp_path / "paper.json")
     bot = Bot(cfg, FakeMarket(closes), broker, Notifier(token="", chat_id=""), state_dir=tmp_path)
@@ -220,3 +220,29 @@ def test_chart_and_orders_commands(tmp_path):
     assert cmds.handle_update(_update(42, "/chart")) is None
     assert photos and photos[0][:8] == b"\x89PNG\r\n\x1a\n"
     assert "Last" in cmds.handle_update(_update(42, "/orders"))
+
+
+def test_emergency_exit_sells_crashing_coin_and_blocks_it(tmp_path):
+    up = [100 * 1.001 ** i for i in range(48 * 10)]
+    crash = [up[-1] * (1 - 0.03 * k) for k in range(1, 11)]  # -30% in 5 hours
+    closes = make_prices(up + crash + [crash[-1]] * 20)
+    closes["ETH"] = np.array(up + [up[-1]] * 30) * 0.05  # ETH stays calm
+    bot = make_bot(tmp_path, closes, max_drawdown=0.9, emergency_drop=0.2, emergency_cooldown_hours=72)
+    bot.market.now_idx = len(up)
+    bot.warmup()
+    bot.market.advance()
+    bot.step()
+    assert bot.broker.p.qty.get("BTC", 0) > 0
+    bot.cfg.ensemble.decision_every_hours = 24  # the daily decision can't sell; only the emergency exit
+    bot.strategy.s.cfg = bot.cfg
+    sold = []
+    for _ in range(25):
+        bot.market.advance()
+        sold += [f for f in bot.step() if f.side == "sell"]
+    assert sold and all(f.coin == "BTC" for f in sold)  # ETH untouched
+    assert "emergency" in bot.broker.p.fills[-1]["reason"]
+    assert bot.broker.p.qty.get("BTC", 0) == 0  # not bought back during the cooldown
+    assert bot.broker.p.qty.get("ETH", 0) > 0
+    # The block survives a restart.
+    bot2 = make_bot(tmp_path, closes, max_drawdown=0.9, emergency_drop=0.2)
+    assert "BTC" in bot2.emergency.blocked_until

@@ -37,6 +37,7 @@ class BacktestResult:
     benchmarks: dict[str, pd.Series] = field(default_factory=dict)
     halted_at: pd.Timestamp | None = None  # when the drawdown guard fired
     cash_share: float = 0.0  # share of time spent in EUR
+    emergency_exits: int = 0  # per-coin emergency sells
 
     # --- Statistics -------------------------------------------------------
     @staticmethod
@@ -57,6 +58,8 @@ class BacktestResult:
             lines.append("Orders by reason: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
         if self.halted_at is not None:
             lines.append(f"⚠️ Drawdown guard fired on {self.halted_at:%Y-%m-%d %H:%M}")
+        if self.emergency_exits:
+            lines.append(f"🚨 Emergency exits: {self.emergency_exits}")
         lines.append("")
         lines.append(f"{'':<14}{'Return':>9}{'Per yr':>8}{'Max DD':>8}{'DD days':>8}{'Sharpe':>7}"
                      f"{'Sortino':>8}{'Calmar':>7}{'Win mo':>7}")
@@ -219,6 +222,7 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
     Same honesty rules: decide at the close, fill at the next open, fees +
     slippage on every traded amount.
     """
+    from bot.emergency import EmergencyExit
     from bot.ensemble import EnsembleStrategy, needs_rebalance
     from bot.rotation import RotationStrategy
 
@@ -241,6 +245,9 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
         )
 
     strat = strat_cls(cfg)
+    emergency = EmergencyExit(cfg)
+    n_emergency = 0
+    bar = pd.Timedelta(hours=cfg.bar_hours)
     cash = cfg.backtest.initial_capital
     qty = np.zeros(len(coins))
     peak = cash
@@ -258,22 +265,36 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
             continue
 
         strat.on_bar(c[t], times[t])
+        close_time = times[t] + bar
+        emergency.update(c[t], close_time)
+        current = qty * c[t] / value
+        forced = False
         if value < peak * (1 - cfg.risk.max_drawdown):
             target, reason = np.zeros(len(coins)), f"guard: {value / peak - 1:.1%} below peak"
             halted_at = times[t]
+        elif hit := emergency.check(current, close_time):
+            # Sell only the collapsing coins, keep the others as they are.
+            target = current.copy()
+            target[hit] = 0.0
+            reason, forced = emergency.reason(hit), True
+            n_emergency += 1
         elif strat.ready and strat.is_decision_bar:
             target, reason = strat.target_weights()
+            target, note = emergency.apply(target, close_time)
+            reason += note
         else:
             continue
 
-        current = qty * c[t] / value
         # Only rebalance when the gap is meaningful (or when everything must be sold).
-        if halted_at is None and not needs_rebalance(target, current, thr):
+        if halted_at is None and not forced and not needs_rebalance(target, current, thr):
             continue
 
         # Fill at the next open: sells first, then buys.
         price = o[t + 1]
         value_open = cash + float(qty @ price)
+        if forced:  # emergency: sell the hit coins only, touch nothing else
+            target = qty * price / value_open
+            target[hit] = 0.0
         delta_val = target * value_open - qty * price
         for i in np.argsort(delta_val):  # sells (negative) first
             dv = delta_val[i]
@@ -291,7 +312,7 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
                 trades.append(Trade(times[t + 1], "buy", coins[i], price[i], spend, reason))
 
     result = BacktestResult(pd.Series(equity, index=times), trades, halted_at=halted_at,
-                            cash_share=cash_weight_sum / len(c))
+                            cash_share=cash_weight_sum / len(c), emergency_exits=n_emergency)
     _add_benchmarks(result, cfg, o, c, 1 - cost)
     return result
 

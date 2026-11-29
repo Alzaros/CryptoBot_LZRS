@@ -30,6 +30,7 @@ def main() -> None:
     p.add_argument("--strategy", choices=["jump", "ensemble", "rotation"], help="strategy type")
     p.add_argument("--coins", help="basket, e.g. BTC,ETH,SOL")
     p.add_argument("--no-guard", action="store_true", help="disable the max drawdown guard")
+    p.add_argument("--emergency", type=float, help="per-coin emergency exit, e.g. 0.2 = -20%% in 24 h (0 = off)")
     p.add_argument("--no-fees", action="store_true", help="zero fees and slippage (to see the raw result)")
     p.add_argument("--every", type=float, help="decision frequency in hours (e.g. 24)")
     p.add_argument("--vol", type=float, help="ensemble/rotation: target volatility, e.g. 0.5 (0 = none)")
@@ -98,6 +99,8 @@ def main() -> None:
         e.buffer = args.buffer
     if args.btc_filter:
         e.btc_filter = True
+    if args.emergency is not None:
+        cfg.risk.emergency_drop = args.emergency or None
     if args.top is not None:
         r.top_n = args.top
     if args.lookbacks:

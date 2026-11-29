@@ -36,6 +36,8 @@ import pandas as pd
 
 from bot.broker import PaperBroker
 from bot.config import Config, load_config
+from bot.emergency import EmergencyExit
+from bot.ensemble import needs_rebalance
 from bot.notifier import Notifier
 
 log = logging.getLogger("krakenbot")
@@ -156,6 +158,7 @@ class Bot:
         self.history = EquityHistory(Path(state_dir) / "equity.csv")
         self.heartbeat = Path(state_dir) / "heartbeat"
         self.strategy = StrategyAdapter(cfg)
+        self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
         self.last_bar: pd.Timestamp | None = None
         self.prices: dict[str, float] = {}
         self._min_amounts: dict[str, float] = {}
@@ -172,6 +175,7 @@ class Bot:
         bars = bars[bars.index >= last_daily_close]
         for ts, row in bars.iterrows():
             self.strategy.on_bar(row.to_numpy(), ts, self.cfg.bar_hours)
+            self.emergency.update(row.to_numpy(), ts + pd.Timedelta(hours=self.cfg.bar_hours))
         last = bars if len(bars) else daily
         self.last_bar = last.index[-1]
         self.prices = last.iloc[-1].to_dict()
@@ -192,6 +196,7 @@ class Bot:
             return []
         for ts, row in bars.iterrows():
             self.strategy.on_bar(row.to_numpy(), ts, self.cfg.bar_hours)
+            self.emergency.update(row.to_numpy(), ts + pd.Timedelta(hours=self.cfg.bar_hours))
         self.last_bar = bars.index[-1]
         self.prices = bars.iloc[-1].to_dict()
         fills = self._decide(now)
@@ -228,10 +233,27 @@ class Bot:
             )
             return fills
 
+        # Per-coin emergency exit (checked every cycle).
+        bar_close = self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
+        current = self.broker.weights(self.prices)
+        hit = self.emergency.check(current, bar_close)
+        if hit:
+            target = current.copy()
+            target[hit] = 0.0
+            reason = self.emergency.reason(hit)
+            self.notify.send(f"🚨 {reason[0].upper() + reason[1:]}.\nSelling to EUR now; the other coins are kept.")
+            fills = self._trade(target, reason, now)
+            self.broker.save()
+            return fills
+
         # Strategy decision.
         if self.strategy.ready and self.strategy.is_decision_bar:
-            current = self.broker.weights(self.prices)
             target, reason, should_trade = self.strategy.target(current, self.broker.hours_since_trade(now))
+            if self.emergency.enabled:
+                blocked, note = self.emergency.apply(target, bar_close)
+                if note:
+                    target, reason = blocked, reason + note
+                    should_trade = needs_rebalance(target, current, self.strategy.threshold)
             log.info("Decision: %s | current %s -> target %s", reason, np.round(current, 3), np.round(target, 3))
             if should_trade:
                 fills = self._trade(target, reason, now)
@@ -326,6 +348,12 @@ class Bot:
         ctl = self.control.read()
         if ctl.get("paused"):
             lines.append(f"⏸️ PAUSED ({ctl.get('reason', 'manual')})")
+        if self.emergency.enabled:
+            now = pd.Timestamp.now(tz="UTC")
+            blocked = [f"{c} until {u:%d/%m %H:%M} UTC" for c, u in self.emergency.blocked_until.items() if u > now]
+            lines.append("🚨 Blocked: " + ", ".join(blocked) if blocked
+                         else f"Emergency exit on: -{self.cfg.risk.emergency_drop:.0%} in "
+                              f"{self.cfg.risk.emergency_window_hours:.0f} h")
         return "\n".join(lines)
 
     # --- Main loop ---------------------------------------------------------------
