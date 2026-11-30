@@ -56,9 +56,11 @@ risk:
   emergency_cooldown_hours: 72
 
 costs:
-  fee_rate: 0.004       # 0.40% per order (Kraken taker fee, low volume)
+  fee_rate: 0.004       # 0.40% per order (Kraken Pro maker fee, tier 1; taker = 0.80%)
   slippage: 0.001       # 0.10% expected price slippage per order
   direct_pairs: []
+  limit_order_wait_s: 600   # live: limit orders for up to 10 min, then market
+  limit_reprice_s: 120      # re-post at the best price every 2 min
 
 backtest:
   initial_capital: 200

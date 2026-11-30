@@ -124,7 +124,8 @@ class RiskConfig(BaseModel):
 class CostConfig(BaseModel):
     """Transaction costs (per order)."""
 
-    # Kraken fee per order. 0.004 = 0.40% (taker, low volume).
+    # Kraken fee per order. 0.004 = 0.40%: Kraken Pro tier 1 MAKER fee (limit
+    # orders). Taker (market orders) is 0.80% (kraken.com/pro/fees, Nov 2026).
     fee_rate: float = Field(0.004, ge=0, lt=0.05)
     # Expected gap between the price seen and the price obtained. 0.001 = 0.10%.
     slippage: float = Field(0.001, ge=0, lt=0.05)
@@ -136,10 +137,12 @@ class CostConfig(BaseModel):
     direct_pairs: list[str] = []
     # Slippage on those direct pairs (less liquid than EUR pairs).
     direct_slippage: float = Field(0.002, ge=0, lt=0.05)
-    # Live trading only: try a post-only limit order first (maker fee, about
-    # 0.25% instead of 0.40%), fall back to a market order after this many
+    # Live trading only: try a post-only limit order first (maker fee 0.40%
+    # instead of 0.80% taker), fall back to a market order after this many
     # seconds. 0 = always market orders.
-    limit_order_wait_s: int = Field(120, ge=0)
+    limit_order_wait_s: int = Field(600, ge=0)
+    # Re-post an unfilled limit order at the new best price this often.
+    limit_reprice_s: int = Field(120, gt=0)
 
 
 class BacktestConfig(BaseModel):
