@@ -121,7 +121,7 @@ class TelegramCommands:
     }
     # Shown in Telegram's "Menu" button next to the text field.
     COMMANDS = [("menu", "Show the button menu"), ("status", "Portfolio and positions"),
-                ("chart", "Portfolio curve vs holding BTC"), ("orders", "Last 10 orders"),
+                ("chart", "Portfolio curve vs BTC and the basket"), ("orders", "Last 10 orders"),
                 ("report", "Performance vs holding BTC"), ("pause", "Stop trading, keep positions"),
                 ("pause_eur", "Stop trading and sell to EUR"), ("resume", "Trade again"), ("help", "Help")]
 

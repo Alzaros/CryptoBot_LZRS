@@ -184,7 +184,22 @@ def test_weekly_report_and_history(tmp_path):
     assert len(h) == 20 and h["btc"].notna().all()
     report = bot.weekly_report(h.index[-1])
     assert "hold BTC" in report and "bot" in report
+    assert "Coins over 7 days: BTC" in report
+    prices = bot.price_history.load()
+    assert len(prices) == 20 and set(prices.columns) == set(bot.cfg.coins)
     assert bot.heartbeat.exists()
+
+
+def test_chart_with_several_coins():
+    from bot.charts import equity_chart_png
+
+    idx = pd.date_range("2026-01-01", periods=50, freq="30min", tz="UTC")
+    history = pd.DataFrame({"value": [200 + i for i in range(50)], "btc": [50000 + 10 * i for i in range(50)]}, index=idx)
+    prices = pd.DataFrame({c: [p * (1 + 0.001 * i) for i in range(50)]
+                           for c, p in {"BTC": 50000, "ETH": 3000, "SOL": 150, "XRP": 2, "TRX": 0.25}.items()}, index=idx)
+    prices.iloc[:10, -1] = float("nan")  # a coin added later than the others
+    png = equity_chart_png(history, prices=prices)
+    assert png[:4] == b"\x89PNG"
 
 
 # --- Watchdog, chart and orders ---------------------------------------------
