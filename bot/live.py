@@ -139,6 +139,30 @@ class EquityHistory:
         return df[~df.index.duplicated(keep="last")]
 
 
+class PriceHistory:
+    """Price of every coin after each cycle (long format, so the basket can
+    change without breaking the file). Used by the chart and the weekly report."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def append(self, time_: pd.Timestamp, prices: dict[str, float]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        new = not self.path.exists()
+        with open(self.path, "a") as f:
+            if new:
+                f.write("time,coin,price\n")
+            for coin, px in prices.items():
+                f.write(f"{time_.isoformat()},{coin},{px:.8g}\n")
+
+    def load(self) -> pd.DataFrame:
+        """One column per coin, one row per cycle."""
+        if not self.path.exists():
+            return pd.DataFrame()
+        df = pd.read_csv(self.path, parse_dates=["time"])
+        return df.pivot_table(index="time", columns="coin", values="price", aggfunc="last")
+
+
 # ----------------------------------------------------------------------
 # The bot
 # ----------------------------------------------------------------------
@@ -156,6 +180,7 @@ class Bot:
         self.notify = notifier
         self.control = Control(Path(state_dir) / "control.json")
         self.history = EquityHistory(Path(state_dir) / "equity.csv")
+        self.price_history = PriceHistory(Path(state_dir) / "prices.csv")
         self.heartbeat = Path(state_dir) / "heartbeat"
         self.strategy = StrategyAdapter(cfg)
         self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
@@ -275,6 +300,7 @@ class Bot:
         value = self.broker.value(self.prices)
         bar_close = self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
         self.history.append(bar_close, value, self.prices.get("BTC"))
+        self.price_history.append(bar_close, {c: self.prices[c] for c in self.cfg.coins if c in self.prices})
         self.heartbeat.write_text(now.isoformat())
         (self.heartbeat.parent / "last_prices.json").write_text(
             json.dumps({"time": bar_close.isoformat(), "prices": self.prices}))
@@ -293,7 +319,9 @@ class Bot:
             return "📈 Not enough history yet for a chart (one point every 30 minutes)."
         from bot.charts import equity_chart_png
 
-        self.notify.send_photo(equity_chart_png(h), caption)
+        prices = self.price_history.load()
+        prices = prices[[c for c in self.cfg.coins if c in prices]] if len(prices) else None
+        self.notify.send_photo(equity_chart_png(h, prices=prices), caption)
         return None
 
     def orders_text(self, n: int = 10) -> str:
@@ -331,6 +359,14 @@ class Bot:
         dd = (h["value"] / h["value"].cummax() - 1).min()
         n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= at - pd.Timedelta(days=7))
         lines.append(f"Max drawdown so far {dd:+.1%} | orders this week: {n_orders}")
+        prices = self.price_history.load()
+        if len(prices) >= 2:
+            past = prices[prices.index <= at - pd.Timedelta(days=7)]
+            ref = past.iloc[-1] if len(past) else prices.iloc[0]
+            moves = [f"{c} {prices[c].iloc[-1] / ref[c] - 1:+.1%}" for c in self.cfg.coins
+                     if c in prices and pd.notna(ref[c]) and pd.notna(prices[c].iloc[-1])]
+            if moves:
+                lines.append("Coins over 7 days: " + ", ".join(moves))
         return "\n".join(lines)
 
     def _trade(self, target: np.ndarray, reason: str, now: pd.Timestamp) -> list:
@@ -389,7 +425,7 @@ class Bot:
     # --- Main loop ---------------------------------------------------------------
     def telegram_handlers(self) -> dict:
         now = lambda: pd.Timestamp.now(tz="UTC")
-        help_text = ("Commands (or use /menu for buttons):\n/status - portfolio and positions\n/chart - portfolio curve vs holding BTC\n"
+        help_text = ("Commands (or use /menu for buttons):\n/status - portfolio and positions\n/chart - portfolio curve vs BTC and the basket, and each coin\n"
                      "/report - performance over 7 days and since start, vs holding BTC\n"
                      "/orders - last 10 orders\n"
                      "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to EUR\n"
