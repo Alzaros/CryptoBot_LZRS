@@ -14,7 +14,10 @@
 #   -> +219%, max drawdown -34%, but only ~4 round trips per year.
 
 strategy_type: ensemble
-coins: [BTC, ETH, SOL, XRP]
+# TRX added on 2026-11-30, paper mode only (research/basket_candidates.py:
+# BTC/ETH/XRP 2018-2026 +799% / DD -37%; with TRX +1308% / DD -35%). Picked
+# knowing its past, so it has to prove itself on prices it has never seen.
+coins: [BTC, ETH, SOL, XRP, TRX]
 quote: EUR
 timeframe: 30m          # prices read every 30 min (drawdown guard checked each time)
 
@@ -22,7 +25,8 @@ ensemble:
   horizons_days: [20, 50, 100, 200]  # each length votes: is price above its average?
   buffer: 0.02                       # ... by at least 2% to vote "yes"
   target_vol: 0.5                    # hold less of a coin when it gets too volatile
-  rebalance_threshold: 0.2           # only trade when a gap exceeds 20% of the portfolio
+  rebalance_threshold: 0.16          # only trade when a gap exceeds 16% of the portfolio
+                                     # (= 0.8 / number of coins; must stay below 1 / number of coins)
   decision_every_hours: 24           # one decision per day, at midnight UTC
 
 # "rotation" strategy (used only if strategy_type: rotation)
