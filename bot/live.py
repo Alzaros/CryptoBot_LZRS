@@ -289,6 +289,8 @@ class Bot:
             log.info("Decision: %s | current %s -> target %s", reason, np.round(current, 3), np.round(target, 3))
             self.last_decision = {"time": bar_close, "reason": reason, "traded": bool(should_trade),
                                   "target": target.copy()}
+            # Read by the watchdog: alerts if no daily decision was made.
+            (self.heartbeat.parent / "last_decision").write_text(bar_close.isoformat())
             if should_trade:
                 fills = self._trade(target, reason, now)
 

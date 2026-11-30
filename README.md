@@ -220,8 +220,11 @@ sudo cp deploy/krakenbot-watchdog.service deploy/krakenbot-watchdog.timer /etc/s
 sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-watchdog.timer
 ```
 
-Every 15 minutes it checks that the bot completed a cycle recently (75 min max)
-and alerts on Telegram otherwise, then again when it recovers.
+Every 15 minutes, as a separate process (so it still works when the bot is
+dead), it sends a Telegram alert, then a "back to normal" message, when:
+- the bot has not completed a cycle for 75 min (crashed, stuck, no network);
+- the bot missed its strategy decision (none for `decision_every_hours` + 2 h),
+  unless it is paused.
 
 ## Preparing live trading (not enabled)
 
