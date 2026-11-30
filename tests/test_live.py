@@ -246,3 +246,15 @@ def test_emergency_exit_sells_crashing_coin_and_blocks_it(tmp_path):
     # The block survives a restart.
     bot2 = make_bot(tmp_path, closes, max_drawdown=0.9, emergency_drop=0.2)
     assert "BTC" in bot2.emergency.blocked_until
+
+
+def test_decision_bar_not_missed_when_two_bars_arrive_at_once(tmp_path):
+    path = [100 * 1.001 ** i for i in range(48 * 10)]
+    bot = make_bot(tmp_path, make_prices(path), every=24)
+    bot.market.now_idx = 48 * 5 - 1  # last closed bar opens at 23:00
+    bot.warmup()
+    assert bot.strategy.ready
+    bot.market.advance(2)  # 23:30 (the daily decision bar) and 00:00 arrive together
+    fills = bot.step()
+    assert fills and all(f.side == "buy" for f in fills)
+    assert "Last decision" in bot.status_text() and "Next decision" in bot.status_text()

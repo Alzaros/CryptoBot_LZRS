@@ -160,6 +160,7 @@ class Bot:
         self.strategy = StrategyAdapter(cfg)
         self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
         self.last_bar: pd.Timestamp | None = None
+        self.last_decision: dict | None = None
         self.prices: dict[str, float] = {}
         self._min_amounts: dict[str, float] = {}
 
@@ -194,16 +195,20 @@ class Bot:
         bars = bars[bars.index > self.last_bar] if self.last_bar is not None else bars
         if bars.empty:
             return []
+        decision_due = False
         for ts, row in bars.iterrows():
             self.strategy.on_bar(row.to_numpy(), ts, self.cfg.bar_hours)
             self.emergency.update(row.to_numpy(), ts + pd.Timedelta(hours=self.cfg.bar_hours))
+            # Several bars can arrive in one cycle (late Kraken data, restart):
+            # don't miss a decision bar that is not the last one.
+            decision_due |= self.strategy.is_decision_bar
         self.last_bar = bars.index[-1]
         self.prices = bars.iloc[-1].to_dict()
-        fills = self._decide(now)
+        fills = self._decide(now, decision_due)
         self._after_cycle(now)
         return fills
 
-    def _decide(self, now: pd.Timestamp) -> list:
+    def _decide(self, now: pd.Timestamp, decision_due: bool | None = None) -> list:
         coins = self.cfg.coins
         p = self.broker.p
         value = self.broker.value(self.prices)
@@ -247,7 +252,9 @@ class Bot:
             return fills
 
         # Strategy decision.
-        if self.strategy.ready and self.strategy.is_decision_bar:
+        if decision_due is None:
+            decision_due = self.strategy.is_decision_bar
+        if self.strategy.ready and decision_due:
             target, reason, should_trade = self.strategy.target(current, self.broker.hours_since_trade(now))
             if self.emergency.enabled:
                 blocked, note = self.emergency.apply(target, bar_close)
@@ -255,6 +262,8 @@ class Bot:
                     target, reason = blocked, reason + note
                     should_trade = needs_rebalance(target, current, self.strategy.threshold)
             log.info("Decision: %s | current %s -> target %s", reason, np.round(current, 3), np.round(target, 3))
+            self.last_decision = {"time": bar_close, "reason": reason, "traded": bool(should_trade),
+                                  "target": target.copy()}
             if should_trade:
                 fills = self._trade(target, reason, now)
 
@@ -348,6 +357,7 @@ class Bot:
         ctl = self.control.read()
         if ctl.get("paused"):
             lines.append(f"⏸️ PAUSED ({ctl.get('reason', 'manual')})")
+        lines += self._decision_lines()
         if self.emergency.enabled:
             now = pd.Timestamp.now(tz="UTC")
             blocked = [f"{c} until {u:%d/%m %H:%M} UTC" for c, u in self.emergency.blocked_until.items() if u > now]
@@ -355,6 +365,26 @@ class Bot:
                          else f"Emergency exit on: -{self.cfg.risk.emergency_drop:.0%} in "
                               f"{self.cfg.risk.emergency_window_hours:.0f} h")
         return "\n".join(lines)
+
+    def _decision_lines(self) -> list[str]:
+        """Last strategy decision, in plain words, and the next one."""
+        if not self.strategy.ready:
+            return ["🧠 Strategy still warming up"]
+        out = []
+        d = self.last_decision
+        if d:
+            wanted = ", ".join(f"{c} {w:.0%}" for c, w in zip(self.cfg.coins, d["target"]) if w > 0.001) or "all EUR"
+            verdict = "orders placed" if d["traded"] else "no order (gap below the rebalance threshold)"
+            out.append(f"🧠 Last decision {d['time']:%d/%m %H:%M} UTC: target {wanted} -> {verdict}")
+            out.append(f"   {d['reason']}")
+        every = getattr(self.strategy.s.cfg, self.cfg.strategy_type, None)
+        hours = getattr(every, "decision_every_hours", None)
+        if hours and self.last_bar is not None:
+            period = int(hours * 3600)
+            ts = (self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)).timestamp()
+            nxt = pd.Timestamp((int(ts) // period + 1) * period, unit="s", tz="UTC")
+            out.append(f"⏭️ Next decision {nxt:%d/%m %H:%M} UTC")
+        return out
 
     # --- Main loop ---------------------------------------------------------------
     def telegram_handlers(self) -> dict:
