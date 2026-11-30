@@ -70,3 +70,23 @@ def test_order_below_minimum_is_skipped():
     ex.balance = {"EUR": 1.0, "BTC": 0.0}  # 1 EUR buys less than the 0.0001 BTC minimum
     assert broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC")) == []
     assert ex.created == []
+
+
+def test_unfilled_limit_is_reposted_before_market(monkeypatch):
+    """The first limit order is not filled: it is cancelled and re-posted at the
+    new best price; the second one fills, so no market order is needed."""
+    clock = iter(range(10_000))
+    monkeypatch.setattr("bot.kraken_broker.time.monotonic", lambda: next(clock))
+    cfg = Config(coins=["BTC"], costs={"limit_order_wait_s": 20, "limit_reprice_s": 5})
+    ex = FakeExchange(limit_fills=False)
+    real_create = ex.create_order
+
+    def create(sym, type_, side, qty, price=None, params=None):
+        ex.limit_fills = len(ex.created) >= 1  # only the re-posted order fills
+        return real_create(sym, type_, side, qty, price, params)
+
+    ex.create_order = create
+    broker = KrakenBroker(cfg, ex, sleep=lambda s: None, poll_s=0)
+    fills = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC"))
+    assert [c[0] for c in ex.created] == ["limit", "limit"]
+    assert fills and fills[0].qty > 0

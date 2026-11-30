@@ -8,9 +8,13 @@ Order logic, per coin:
   1. Round the quantity to Kraken's precision and skip orders below Kraken's
      minimum size.
   2. Try a post-only LIMIT order at the best bid (buy) / best ask (sell):
-     maker fee (~0.25%) instead of taker (~0.40%), no slippage.
-  3. If not fully filled after `limit_order_wait_s` seconds, cancel it and
-     send a MARKET order for the remainder.
+     maker fee (0.40% at Kraken Pro tier 1) instead of taker (0.80%), no
+     slippage. Every `limit_reprice_s` seconds, an unfilled order is cancelled
+     and re-posted at the new best price.
+  3. If not fully filled after `limit_order_wait_s` seconds, send a MARKET
+     order for the remainder.
+  Replay on 2022-2026 BTC minute data (research/maker_fill.py): 2 min without
+  re-posting -> ~80% filled as maker; 10 min re-posting every 2 min -> ~100%.
 Sells are executed before buys so the EUR is available.
 """
 
@@ -81,22 +85,30 @@ class KrakenBroker:
 
         filled, cost, fee = 0.0, 0.0, 0.0
         wait = self.cfg.costs.limit_order_wait_s
-        if wait > 0:
+        reprice = self.cfg.costs.limit_reprice_s or wait
+        deadline = time.monotonic() + wait
+        while wait > 0 and time.monotonic() < deadline:
+            left = float(self.ex.amount_to_precision(sym, qty - filled)) if qty - filled > 0 else 0.0
+            if left < max(min_qty, 1e-12):
+                break
+            # Post at the best price on OUR side of the book: we wait for the
+            # market to come to us and pay the maker fee.
             book = self.ex.fetch_order_book(sym, limit=5)
             price = book["bids"][0][0] if side == "buy" else book["asks"][0][0]
-            order = self.ex.create_order(sym, "limit", side, qty, price, {"postOnly": True})
-            deadline = time.monotonic() + wait
+            order = self.ex.create_order(sym, "limit", side, left, price, {"postOnly": True})
+            repost_at = min(deadline, time.monotonic() + reprice)
             while True:
                 order = self.ex.fetch_order(order["id"], sym)
-                if order.get("status") in ("closed", "canceled", "expired", "rejected") or time.monotonic() >= deadline:
+                if order.get("status") in ("closed", "canceled", "expired", "rejected") or time.monotonic() >= repost_at:
                     break
                 self.sleep(self.poll_s)
             if order.get("status") == "open":
+                # Price moved away: cancel and re-post at the new best price.
                 self.ex.cancel_order(order["id"], sym)
                 order = self.ex.fetch_order(order["id"], sym)
-            filled = float(order.get("filled") or 0)
-            cost = float(order.get("cost") or 0)
-            fee = float((order.get("fee") or {}).get("cost") or 0)
+            filled += float(order.get("filled") or 0)
+            cost += float(order.get("cost") or 0)
+            fee += float((order.get("fee") or {}).get("cost") or 0)
 
         remaining = float(self.ex.amount_to_precision(sym, qty - filled)) if qty - filled > 0 else 0.0
         if remaining >= max(min_qty, 1e-12):
