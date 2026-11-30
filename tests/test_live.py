@@ -220,6 +220,24 @@ def test_watchdog_alerts_once_and_recovers(tmp_path):
     assert len(n.sent) == 2
 
 
+def test_watchdog_alerts_on_missed_decision(tmp_path):
+    n = RecordingNotifier()
+    now = pd.Timestamp("2026-01-02 03:00", tz="UTC")
+    assert watchdog.check_decision(tmp_path, n, 24, now=now) == "no_decision"
+    (tmp_path / "last_decision").write_text("2026-01-02 00:00+00:00")
+    assert watchdog.check_decision(tmp_path, n, 24, now=now) == "ok"
+    late = pd.Timestamp("2026-01-03 03:00", tz="UTC")  # 27 h later: the 01/03 decision was missed
+    assert watchdog.check_decision(tmp_path, n, 24, now=late) == "alert"
+    assert "missed its strategy decision" in n.sent[-1][0]
+    assert watchdog.check_decision(tmp_path, n, 24, now=late) == "still_down"
+    (tmp_path / "control.json").write_text('{"paused": true}')
+    assert watchdog.check_decision(tmp_path, n, 24, now=late) == "paused"
+    (tmp_path / "control.json").write_text('{"paused": false}')
+    (tmp_path / "last_decision").write_text("2026-01-03 00:00+00:00")
+    assert watchdog.check_decision(tmp_path, n, 24, now=late) == "recovered"
+    assert len(n.sent) == 2
+
+
 def test_chart_and_orders_commands(tmp_path):
     bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
     n = RecordingNotifier()
@@ -273,3 +291,4 @@ def test_decision_bar_not_missed_when_two_bars_arrive_at_once(tmp_path):
     fills = bot.step()
     assert fills and all(f.side == "buy" for f in fills)
     assert "Last decision" in bot.status_text() and "Next decision" in bot.status_text()
+    assert (tmp_path / "last_decision").exists()  # read by the watchdog
