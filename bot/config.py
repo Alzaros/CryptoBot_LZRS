@@ -189,6 +189,9 @@ class Config(BaseModel):
     # "ensemble" (multi-horizon trend with partial positions) or
     # "rotation" (hold the top-N momentum coins).
     strategy_type: Literal["jump", "ensemble", "rotation"] = "jump"
+    # Language of the Telegram messages: "en" or "fr". Can be changed from
+    # Telegram with /lang (saved in state/language.json, which then wins).
+    language: Literal["en", "fr"] = "en"
     strategy: StrategyConfig = StrategyConfig()
     ensemble: EnsembleConfig = EnsembleConfig()
     rotation: RotationConfig = RotationConfig()

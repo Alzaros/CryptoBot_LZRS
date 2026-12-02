@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from bot.i18n import LanguageFile, t
 from bot.live import load_env
 from bot.notifier import Notifier
 
@@ -51,9 +52,10 @@ def check(state_dir: Path, notifier: Notifier, max_age_min: float = 75, now: pd.
     age = (now - last).total_seconds() / 60
     problem = None
     if age > max_age_min:
-        problem = (f"🚨 KrakenBot is not responding: last cycle {age:.0f} min ago ({last:%Y-%m-%d %H:%M} UTC).\n"
-                   "Check: sudo systemctl status krakenbot / journalctl -u krakenbot -n 50")
-    return _incident(state_dir / "watchdog_alerted", problem, notifier, now, "✅ KrakenBot is responding again.")
+        problem = t("🚨 KrakenBot is not responding: last cycle {age:.0f} min ago ({last} UTC).\n"
+                    "Check: sudo systemctl status krakenbot / journalctl -u krakenbot -n 50",
+                    age=age, last=f"{last:%Y-%m-%d %H:%M}")
+    return _incident(state_dir / "watchdog_alerted", problem, notifier, now, t("✅ KrakenBot is responding again."))
 
 
 def check_decision(state_dir: Path, notifier: Notifier, every_hours: float = 24, margin_hours: float = 2,
@@ -71,11 +73,11 @@ def check_decision(state_dir: Path, notifier: Notifier, every_hours: float = 24,
     age_h = (now - last).total_seconds() / 3600
     problem = None
     if age_h > every_hours + margin_hours:
-        problem = (f"⚠️ KrakenBot missed its strategy decision: last one {age_h:.0f} h ago "
-                   f"({last:%Y-%m-%d %H:%M} UTC), one expected every {every_hours:.0f} h.\n"
-                   "Check: journalctl -u krakenbot -n 100")
+        problem = t("⚠️ KrakenBot missed its strategy decision: last one {age:.0f} h ago ({last} UTC), "
+                    "one expected every {every:.0f} h.\nCheck: journalctl -u krakenbot -n 100",
+                    age=age_h, last=f"{last:%Y-%m-%d %H:%M}", every=every_hours)
     return _incident(state_dir / "watchdog_decision_alerted", problem, notifier, now,
-                     "✅ KrakenBot made its strategy decision again.")
+                     t("✅ KrakenBot made its strategy decision again."))
 
 
 def main() -> None:
@@ -88,6 +90,7 @@ def main() -> None:
     from bot.config import load_config
 
     cfg = load_config(args.config)
+    LanguageFile(args.state_dir, cfg.language).load()
     every = getattr(cfg, cfg.strategy_type, cfg.strategy).decision_every_hours
     notifier = Notifier()
     print("heartbeat:", check(Path(args.state_dir), notifier, args.max_age))

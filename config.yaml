@@ -14,6 +14,7 @@
 #   -> +219%, max drawdown -34%, but only ~4 round trips per year.
 
 strategy_type: ensemble
+language: fr            # Telegram messages: en or fr (/lang in Telegram changes it)
 # TRX added on 2026-11-30, paper mode only (research/basket_candidates.py:
 # BTC/ETH/XRP 2018-2026 +799% / DD -37%; with TRX +1308% / DD -35%). Picked
 # knowing its past, so it has to prove itself on prices it has never seen.
