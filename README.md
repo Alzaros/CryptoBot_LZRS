@@ -241,6 +241,20 @@ tax. Median results by setting:
   20/50/100/200-day trends stay the best lengths.
 - Conclusion: the current settings stay.
 
+Fees: Kraken Pro tier 1 is 0.40% maker / 0.80% taker, 0.30% maker from
+$2.5K of 30-day volume, 0.22% from $10K (kraken.com/pro/fees, 2026-12-02);
+the Kraken app (instant buy / convert) charges 1% plus a spread, so the bot
+uses Kraken Pro. Even with a 0.22% or a 0% fee, trading more (faster trends,
+lower thresholds) still does not beat the current settings on both baskets.
+
+Less time in cash (`python -m research.less_cash`): the bot sits in cash
+~65% of the time. Putting that cash into the coins going up was tested (fully
+invested, positions x1.5 / x2, strongest coin, x1.5 only while BTC's trend is
+fully up). None wins on both baskets: the best one (x1.5 while BTC is up)
+doubles the 4-coin result but adds nothing on BTC/ETH/XRP and its max
+drawdown goes from -34% to -44%; results jump around between neighbouring
+settings (noise). The current settings stay.
+
 Per-pair costs: `python -m scripts.measure_spreads` reads Kraken's order
 books and prints a `costs.pair_slippage` block (real price impact of each
 pair) to paste in `config.yaml`; routing then picks routes with those costs.
