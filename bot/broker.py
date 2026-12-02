@@ -11,6 +11,7 @@ portfolio sits in the cash asset of config.yaml (routing.cash: EUR or USDC).
 """
 
 import json
+import logging
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,8 @@ import pandas as pd
 
 from bot.config import Config
 from bot.routing import Leg, Pair, default_leg_cost, plan
+
+log = logging.getLogger("krakenbot")
 
 
 @dataclass
@@ -136,11 +139,20 @@ def plan_rebalance(cfg: Config, target: np.ndarray, held: dict[str, float], pric
     target weights of the basket coins. Whatever is not in the basket goes to
     the cash asset (cfg.routing.cash); small leftovers are left alone."""
     r = cfg.routing
+    cash = r.cash
+    if cash not in prices:
+        log.warning("No EUR price for %s: EUR is used as cash for this rebalance", cash)
+        cash = "EUR"
     total = sum(held.values())
     deltas = {c: target[i] * total - held.get(c, 0.0) for i, c in enumerate(cfg.coins)}
     for a, v in held.items():
-        if a not in deltas and a != r.cash and v >= min_order:
+        if a not in deltas and a != cash and v >= min_order:
             deltas[a] = -v  # e.g. EUR left over after switching cash to USDC
-    deltas[r.cash] = deltas.get(r.cash, 0.0) - sum(deltas.values())
-    hubs = [h for h in r.hubs if h != "EUR"]
-    return plan(deltas, pairs, hubs, leg_cost, min_order, via_cash=None if r.swaps else r.cash)
+    deltas[cash] = deltas.get(cash, 0.0) - sum(deltas.values())
+    hubs = [h for h in r.hubs if h != "EUR" and h in prices]
+    try:
+        return plan(deltas, pairs, hubs, leg_cost, min_order, via_cash=None if r.swaps else cash)
+    except ValueError as e:  # a pair is missing on Kraken: fall back to EUR, like before
+        log.warning("%s: this rebalance goes through EUR", e)
+        deltas["EUR"] = deltas.get("EUR", 0.0) + deltas.pop(cash) if cash != "EUR" else deltas["EUR"]
+        return plan(deltas, pairs | default_pairs(cfg), [], leg_cost, min_order, via_cash="EUR")

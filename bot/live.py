@@ -196,6 +196,7 @@ class Bot:
         self.last_decision: dict | None = None
         self.prices: dict[str, float] = {}
         self._min_amounts: dict[str, float] = {}
+        self._extra_prices: dict[str, float] = {}  # last known EUR price of USDC, hubs...
 
     # --- Startup ----------------------------------------------------------
     def warmup(self) -> None:
@@ -253,13 +254,17 @@ class Bot:
         the cash asset (e.g. USDC), the intermediaries, leftovers."""
         r = self.cfg.routing
         extra = {r.cash, *r.hubs, *(a for a, q in self.broker.p.qty.items() if q)} - set(self.cfg.coins) - {"EUR"}
-        if not extra or not hasattr(self.market, "price"):
-            return
         for a in sorted(extra):
             try:
-                self.prices[a] = self.market.price(a)
+                self._extra_prices[a] = self.market.price(a)
             except Exception:  # noqa: BLE001 - keep the last known price
                 log.warning("Could not fetch the EUR price of %s", a)
+            if a in self._extra_prices:
+                self.prices[a] = self._extra_prices[a]
+            elif self.broker.p.qty.get(a):
+                # Valuing the portfolio without it would look like a crash and
+                # could trigger the drawdown guard: skip this cycle instead.
+                raise RuntimeError(f"no EUR price for {a}, which the portfolio holds")
 
     def _decide(self, now: pd.Timestamp, decision_due: bool | None = None) -> list:
         coins = self.cfg.coins

@@ -101,3 +101,17 @@ def test_old_fills_without_quote_still_load(tmp_path):
     from bot.live import _fill_text
 
     assert "EUR" in _fill_text(b.p.fills[-1])
+
+
+def test_missing_pair_falls_back_to_eur(tmp_path):
+    b = make_broker(tmp_path, "USDC")
+    b.pairs = {("BTC", "EUR"), ("ETH", "EUR"), ("XRP", "EUR")}  # Kraken list without USDC nor crypto pairs
+    fills = b.rebalance(np.array([0.5, 0.0, 0.0]), PRICES, "entry", NOW)
+    assert [(f.side, f.coin, f.quote) for f in fills] == [("buy", "BTC", "EUR")]
+
+
+def test_unknown_cash_price_uses_eur(tmp_path):
+    b = make_broker(tmp_path, "USDC")
+    prices = {k: v for k, v in PRICES.items() if k != "USDC"}
+    fills = b.rebalance(np.array([0.5, 0.0, 0.0]), prices, "entry", NOW)
+    assert [(f.coin, f.quote) for f in fills] == [("BTC", "EUR")]
