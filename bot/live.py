@@ -208,6 +208,10 @@ class Bot:
         self.commands = None  # Telegram command loop, started by run_forever
         self._extra_prices: dict[str, float] = {}  # last known EUR price of USDC, hubs...
         self._unpriced: set[str] = set()  # held assets with no EUR price (staked ETH.F, dust...): not managed
+        # A decision that could not be carried out (network cut, Kraken error) is
+        # tried again at the next cycles instead of waiting a whole day.
+        self._pending_decision = False
+        self._failed_trades = 0
 
     @property
     def mode(self) -> str:
@@ -260,8 +264,11 @@ class Bot:
             decision_due |= self.strategy.is_decision_bar
         self.last_bar = bars.index[-1]
         self.prices = bars.iloc[-1].to_dict()
+        # Remembered before anything can fail below: the bars are consumed now.
+        if decision_due:
+            self._pending_decision, self._failed_trades = True, 0
         self._update_extra_prices()
-        fills = self._decide(now, decision_due)
+        fills = self._decide(now, self._pending_decision)
         self._after_cycle(now)
         return fills
 
@@ -349,6 +356,8 @@ class Bot:
             (self.heartbeat.parent / "last_decision").write_text(bar_close.isoformat())
             if should_trade:
                 fills = self._trade(target, reason, now)
+            if not should_trade or self._failed_trades == 0 or self._failed_trades > self.MAX_RETRIES:
+                self._pending_decision = False  # done (or given up until the next decision)
 
         self.broker.save()
         return fills
@@ -426,12 +435,24 @@ class Bot:
                 lines.append(t("Coins over 7 days: ") + ", ".join(moves))
         return "\n".join(lines)
 
+    MAX_RETRIES = 4  # a failed rebalance is retried at the next cycles (30 min apart)
+
     def _trade(self, target: np.ndarray, reason: str, now: pd.Timestamp) -> list:
         fills = self.broker.rebalance(target, self.prices, reason, now, self._min_amounts)
         if fills:
             lines = [f"{'🟢' if f.side == 'buy' else '🔴'} {_fill_text(asdict(f))}" for f in fills]
             self.notify.send(t("[{mode}] {reason}\n", reason=reason, mode=self.mode) + "\n".join(lines) +
                              t("\nPortfolio: {value:.2f} EUR", value=self.broker.value(self.prices)))
+        errors = getattr(self.broker, "last_errors", None)
+        if errors:
+            self._failed_trades += 1
+            retry = self._failed_trades <= self.MAX_RETRIES
+            self.notify.send(t("⚠️ [{mode}] Some orders failed:\n{errors}\n", mode=self.mode,
+                               errors="\n".join(errors[:5])) +
+                             (t("Trying again at the next cycle (30 min).") if retry else
+                              t("Given up until the next decision. Check Kraken.")))
+        else:
+            self._failed_trades = 0
         return fills
 
     # --- Reporting -------------------------------------------------------------
@@ -563,10 +584,15 @@ def setup_logging() -> None:
     fmt = logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     file_handler = RotatingFileHandler("logs/bot.log", maxBytes=2_000_000, backupCount=5)
     file_handler.setFormatter(fmt)
-    console = logging.StreamHandler(sys.stdout)
-    console.setFormatter(fmt)
     log.setLevel(logging.INFO)
     log.addHandler(file_handler)
+    # Under systemd (INVOCATION_ID is set), stdout goes to the journal: writing
+    # every line there too would store the logs twice on the VPS disk. Only
+    # warnings and errors go to the journal (journalctl -u krakenbot).
+    console = logging.StreamHandler(sys.stdout)
+    console.setFormatter(fmt)
+    if os.getenv("INVOCATION_ID"):
+        console.setLevel(logging.WARNING)
     log.addHandler(console)
 
 

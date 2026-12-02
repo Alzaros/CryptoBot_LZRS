@@ -16,8 +16,19 @@ Type=simple
 User=usr-alban
 WorkingDirectory=/home/usr-alban/KrakenBot
 ExecStart=/home/usr-alban/KrakenBot/.venv/bin/python -m bot.live run
-Restart=on-failure
+# always: also restart after a clean exit (e.g. a sys.exit on a config error
+# fixed later). 60 s between tries, so a Kraken outage at startup is not hammered.
+Restart=always
 RestartSec=60
+# Unbuffered output: warnings reach the journal at once.
+Environment=PYTHONUNBUFFERED=1
+# Fewer glibc memory arenas: lower RAM for a Python process with 2 threads.
+Environment=MALLOC_ARENA_MAX=2
+# Resource limits: the bot uses ~130 MB and a few ms of CPU every 30 min.
+# It is stopped and restarted if it ever goes beyond (e.g. a leak).
+MemoryHigh=300M
+MemoryMax=400M
+Nice=5
 # Basic hardening
 NoNewPrivileges=true
 PrivateTmp=true

@@ -147,6 +147,9 @@ class CostConfig(BaseModel):
     limit_order_wait_s: int = Field(600, ge=0)
     # Re-post an unfilled limit order at the new best price this often.
     limit_reprice_s: int = Field(120, gt=0)
+    # Taker fee (market orders), used to size a buy so that its cost plus the
+    # fee never exceeds what the account holds. 0.008 = 0.80% (Kraken Pro tier 1).
+    taker_fee_rate: float = Field(0.008, ge=0, lt=0.05)
 
 
 class RoutingConfig(BaseModel):

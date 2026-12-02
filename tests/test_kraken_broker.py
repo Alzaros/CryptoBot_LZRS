@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 
 from bot.config import Config
-from bot.kraken_broker import KrakenBroker
+from bot.kraken_broker import BOT_USERREF, KrakenBroker
 
 
 class FakeExchange:
@@ -43,6 +43,9 @@ class FakeExchange:
     def cancel_order(self, oid, sym):
         self.orders[oid]["status"] = "canceled"
 
+    def fetch_open_orders(self, sym=None):
+        return [o for o in self.orders.values() if o["status"] == "open"]
+
 
 def make(limit_fills):
     cfg = Config(coins=["BTC"], costs={"limit_order_wait_s": 1})
@@ -54,7 +57,7 @@ def test_limit_order_filled_as_maker():
     broker, ex = make(limit_fills=True)
     fills = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC"))
     assert [c[0] for c in ex.created] == ["limit"]
-    assert ex.created[0][3] == {"postOnly": True}
+    assert ex.created[0][3]["postOnly"] is True and ex.created[0][3]["userref"] == BOT_USERREF
     assert fills[0].side == "buy" and fills[0].price == 49990.0
 
 
@@ -98,6 +101,11 @@ def test_crypto_to_crypto_uses_the_direct_pair():
             return {s: {"base": s.split("/")[0], "quote": s.split("/")[1]}
                     for s in ["BTC/EUR", "ETH/EUR", "ETH/BTC"]}
 
+        def fetch_order_book(self, sym, limit=5):
+            if sym == "ETH/BTC":
+                return {"bids": [[0.04999, 1]], "asks": [[0.05001, 1]]}
+            return super().fetch_order_book(sym, limit)
+
         def create_order(self, sym, type_, side, qty, price=None, params=None):
             self.symbols = getattr(self, "symbols", []) + [sym]
             return super().create_order(sym, type_, side, qty, price, params)
@@ -133,3 +141,69 @@ def test_live_mode_and_separate_state(monkeypatch):
     assert get_mode() == "live" and str(state_dir_for("live")) == "state/live"
     monkeypatch.delenv("MODE")
     assert get_mode() == "paper" and str(state_dir_for("paper")) == "state"
+
+
+def _now():
+    return pd.Timestamp.now(tz="UTC")
+
+
+def test_buy_with_whole_balance_leaves_room_for_the_taker_fee():
+    """Spending all the EUR: limit and market orders must both fit in the
+    balance, fees included (Kraken would answer "insufficient funds")."""
+    broker, ex = make(limit_fills=False)  # limit never fills -> market order at the ask
+    broker.rebalance(np.array([1.0]), {"BTC": 49000.0}, "test", _now())  # price rose since the bar close
+    market = [c for c in ex.created if c[0] == "market"][0]
+    assert market[2] * 50010.0 * (1 + 0.008) <= 200.0
+
+
+def test_failed_leg_does_not_stop_the_others_and_is_reported():
+    class Flaky(FakeExchange):
+        def load_markets(self):
+            return {s: {"base": s.split("/")[0], "quote": s.split("/")[1]} for s in ["BTC/EUR", "ETH/EUR"]}
+
+        def create_order(self, sym, type_, side, qty, price=None, params=None):
+            if sym == "BTC/EUR":
+                raise RuntimeError("EOrder:Insufficient funds")
+            return super().create_order(sym, type_, side, qty, price, params)
+
+    cfg = Config(coins=["BTC", "ETH"], costs={"limit_order_wait_s": 1}, routing={"cash": "EUR"})
+    ex = Flaky(limit_fills=True)
+    ex.balance = {"EUR": 200.0}
+    broker = KrakenBroker(cfg, ex, sleep=lambda s: None, poll_s=0)
+    fills = broker.rebalance(np.array([0.5, 0.5]), {"BTC": 50000.0, "ETH": 50000.0}, "test", _now())
+    assert len(fills) == 1 and fills[0].coin == "ETH"
+    assert len(broker.last_errors) == 1 and "BTC/EUR" in broker.last_errors[0]
+
+
+def test_cancel_race_with_a_fill_is_not_an_error():
+    """The order fills just before the cancel: Kraken refuses the cancel, the
+    fill must still be counted and no market order sent."""
+    broker, ex = make(limit_fills=False)
+
+    def cancel(oid, sym):
+        o = ex.orders[oid]
+        o.update(status="closed", filled=ex.created[-1][2], cost=ex.created[-1][2] * 49990.0)
+        raise RuntimeError("EOrder:Unknown order")
+
+    ex.cancel_order = cancel
+    fills = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", _now())
+    assert [c[0] for c in ex.created] == ["limit"] and fills and not broker.last_errors
+
+
+def test_bot_orders_left_open_are_cancelled_but_not_manual_ones():
+    broker, ex = make(limit_fills=True)
+    ex.orders = {"a": {"id": "a", "status": "open", "info": {"userref": BOT_USERREF}, "symbol": "BTC/EUR"},
+                 "b": {"id": "b", "status": "open", "info": {"userref": 0}, "symbol": "BTC/EUR"}}
+    assert broker.cancel_bot_orders() == 1
+    assert ex.orders["a"]["status"] == "canceled" and ex.orders["b"]["status"] == "open"
+
+
+def test_sale_to_eur_refused_when_cash_is_usdc_except_for_safety_exits():
+    cfg = Config(coins=["BTC"], costs={"limit_order_wait_s": 1}, routing={"cash": "USDC", "hubs": ["BTC", "USDC"]})
+    ex = FakeExchange(limit_fills=True)  # no market list: only EUR pairs are known
+    ex.balance = {"EUR": 0.0, "BTC": 0.004}
+    broker = KrakenBroker(cfg, ex, sleep=lambda s: None, poll_s=0)
+    prices = {"BTC": 50000.0, "USDC": 0.9}
+    assert broker.rebalance(np.array([0.0]), prices, "trend: BTC 0%", _now()) == []
+    assert ex.created == [] and "taxable" in broker.last_errors[0]
+    assert broker.rebalance(np.array([0.0]), prices, "guard: -31% below peak", _now())

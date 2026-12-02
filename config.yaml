@@ -87,6 +87,7 @@ costs:
     "XRP/USDC": 0.0002
   limit_order_wait_s: 600   # live: limit orders for up to 10 min, then market
   limit_reprice_s: 120      # re-post at the best price every 2 min
+  taker_fee_rate: 0.008     # market orders (fallback): used to size buys so fees always fit
 
 # Crypto/crypto orders (bot/routing.py). Added on 2026-12-02, see
 # research/crypto_crypto.py (2019-2026, flat tax 30% included):
