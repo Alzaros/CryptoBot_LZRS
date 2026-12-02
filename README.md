@@ -194,6 +194,28 @@ a little. The gain is the tax: with USDC it is paid once at the end instead
 of every year, so the whole capital keeps compounding (2018-2026 BTC/ETH/XRP:
 +413% net vs +347%).
 
+### Routing settings (real Kraken pairs)
+
+`python -m research.crypto_crypto_tune` (cash USDC, EUR/USD neutralised,
+30% flat tax, net after selling everything at the end). Real pairs from
+`check_pairs` (2026-12-02): every coin has /EUR and /USDC except TRX (no
+TRX/USDC, so TRX goes through BTC); ETH, SOL, XRP and TRX have /BTC.
+
+| Setting | BTC/ETH/XRP/TRX 2019-26 | BTC/ETH/XRP 2018-26 |
+|---|---|---|
+| **Current: swaps, hubs BTC/USDC, threshold 0.8 / n, slippage 0.2%** | **+644%** | **+413%** |
+| No swaps (everything through USDC) | +636% | +412% |
+| ETH as an extra hub | +644% | +413% |
+| Crypto/crypto slippage 0.1% / 0.4% | +650% / +633% | +414% / +413% |
+| Threshold 0.6 / n | +500% | +194% |
+| Threshold 0.95 / n | +433% | +397% |
+
+The current settings are kept: direct swaps add a little, ETH as a hub adds
+nothing, and the threshold is the only setting that matters. Thresholds
+between 0.7 and 0.9 / n jump around without a clear trend (+471% to +715%
+on one period, +229% to +520% on the other), so 0.8 / n is kept rather than
+picking the luckiest value.
+
 ## Running the paper bot
 
 ```bash

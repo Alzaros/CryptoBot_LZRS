@@ -1,32 +1,29 @@
-"""Trader en crypto/crypto au lieu de repasser par l'euro : est-ce rentable,
-frais ET impôt compris ?
+"""Trading crypto/crypto instead of going back through EUR: is it worth it,
+fees AND tax included?
 
-Même stratégie ensemble que le bot (config.yaml), bougies journalières
-(prix de référence CoinMetrics, github.com/coinmetrics/data, convertis en EUR
-avec le taux BCE/FRED de github.com/datasets/exchange-rates). Chaque ordre
-paie 0,40 % de frais maker + 0,10 % de glissement (0,20 % sur les paires
-crypto/crypto, moins liquides). Les ordres passent par bot/routing.py, le même
-code que le bot.
+Same ensemble strategy as the bot (config.yaml), daily bars (CoinMetrics
+reference prices, github.com/coinmetrics/data, converted to EUR with the
+ECB/FRED rate from github.com/datasets/exchange-rates). Every order pays the
+0.40% maker fee + 0.10% slippage (0.20% on crypto/crypto pairs, less liquid).
+Orders go through bot/routing.py, the same code as the bot.
 
-Variantes :
-  A  EUR         le bot actuel : tout passe par l'euro (vente puis achat).
-  B  EUR+swaps   liquidités en EUR, mais une crypto qui baisse finance
-                 directement celle qui monte (ETH/BTC, SOL/BTC...), via BTC
-                 s'il n'y a pas de paire directe.
-  C  USDC        liquidités en USDC au lieu d'EUR : le bot ne touche jamais
-                 l'euro ; paire directe, sinon via BTC.
-  D  BTC         liquidités en BTC : toujours investi en crypto, les autres
-                 cryptos suivent leur tendance face au BTC (ETH/BTC...).
+Variants:
+  A  EUR         the old bot: everything goes through EUR (sell, then buy).
+  B  EUR+swaps   cash in EUR, but a coin that shrinks pays directly for one
+                 that grows (ETH/BTC, SOL/BTC...), through BTC if no direct pair.
+  C  USDC        cash in USDC instead of EUR: the bot never touches EUR;
+                 direct pair, otherwise through BTC.
+  D  BTC         cash in BTC: always invested in crypto, the other coins
+                 follow their trend against BTC (ETH/BTC...).
 
-Impôt (France, particulier) : flat tax 30 % sur les plus-values des ventes
-vers l'euro uniquement, formule du portefeuille global (art. 150 VH bis :
-plus-value = prix de vente - prix d'acquisition total x prix de vente /
-valeur globale du portefeuille). Payé chaque fin d'année (pris sur le
-portefeuille), pertes compensées dans l'année seulement. À la fin, tout est
-vendu en EUR et imposé : "net en poche" compare ce qui reste vraiment.
-Seuil d'exonération de 305 EUR de ventes par an ignoré.
+Tax (France, individual): 30% flat tax on gains from sales to EUR only,
+global portfolio formula (art. 150 VH bis: gain = sale price - total
+acquisition price x sale price / global portfolio value). Paid every year end
+(taken from the portfolio), losses only offset within the year. At the end,
+everything is sold to EUR and taxed: "net" is what is really left.
+The 305 EUR/year sales exemption is ignored.
 
-    python -m research.crypto_crypto <dossier des csv coinmetrics> <daily.csv taux de change>
+    python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv>
 """
 import sys
 from pathlib import Path
@@ -41,8 +38,8 @@ from bot.routing import default_leg_cost, plan
 TAX = 0.30
 CAPITAL = 1000.0
 MIN_ORDER = 5.0
-# Paires Kraken supposées (à vérifier avec python -m scripts.check_pairs ;
-# le bot lit la vraie liste chez Kraken au démarrage).
+# Real Kraken pairs (python -m scripts.check_pairs on the VPS, 2026-12-02).
+# No TRX/USDC: TRX goes through BTC.
 PAIRS = {(c, "EUR") for c in ["BTC", "ETH", "SOL", "XRP", "TRX", "USDC"]}
 PAIRS |= {(c, "BTC") for c in ["ETH", "SOL", "XRP", "TRX"]}
 PAIRS |= {(c, "ETH") for c in ["SOL", "XRP", "TRX"]}
@@ -70,14 +67,15 @@ def load(src: Path, fx_file: Path, coins):
     return eur
 
 
-def simulate(cfg, prices: pd.DataFrame, coins, cash: str, hubs, swaps: bool, start: str, tax_rate: float = TAX):
+def simulate(cfg, prices: pd.DataFrame, coins, cash: str, hubs, swaps: bool, start: str, tax_rate: float = TAX,
+             thr_factor: float = 0.8):
     """prices: EUR price of every asset (coins, USDC, EUR). Returns a dict of results."""
     cfg = cfg.model_copy(deep=True)
     cfg.coins, cfg.timeframe = list(coins), "1d"
-    cfg.ensemble.rebalance_threshold = 0.8 / len(coins)
+    cfg.ensemble.rebalance_threshold = thr_factor / len(coins)
     strat = EnsembleStrategy(cfg)
     cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage)
-    pairs = PAIRS if swaps else {p for p in PAIRS if p[1] == "EUR"}
+    pairs = PAIRS
     via_cash = None if swaps else cash
     signal = prices[coins].div(prices[cash], axis=0) if cash == "BTC" else prices[coins]
 
@@ -181,7 +179,7 @@ def main():
         prices = load(src, fx, coins)
         alts = [c for c in coins if c != "BTC"]
         variants = {
-            "A  EUR (actuel)": (coins, "EUR", [], False),
+            "A  EUR (before)": (coins, "EUR", [], False),
             "B  EUR + swaps": (coins, "EUR", ["BTC", "ETH"], True),
             "C  USDC": (coins, "USDC", ["BTC", "ETH"], True),
             "D  BTC": (alts, "BTC", ["ETH"], True),
@@ -192,14 +190,14 @@ def main():
         no_fx["USDC"] = 1.0
         rows = {}
         for name, v in variants.items():
-            for label, px in ((name, prices),) + (((name + " sans €/$", no_fx),) if v[1] == "USDC" else ()):
+            for label, px in ((name, prices),) + (((name + " no EUR/USD", no_fx),) if v[1] == "USDC" else ()):
                 gross = simulate(cfg, px, *v, start, tax_rate=0.0)
                 taxed = simulate(cfg, px, *v, start)
                 taxed["max_dd"] = gross["max_dd"]  # paying the tax is not a market drawdown
                 rows[label] = dict(gross=gross["net"], gross_yr=gross["net_yr"]) | taxed
-        rows["Garder du BTC"] = hold_btc(prices, start)
+        rows["Hold BTC"] = hold_btc(prices, start)
         df = pd.DataFrame(rows).T
-        print(f"\n{'/'.join(coins)} : {start} -> {prices.index[-1].date()} (impôt {TAX:.0%}, capital {CAPITAL:.0f} EUR)")
+        print(f"\n{'/'.join(coins)} : {start} -> {prices.index[-1].date()} (tax {TAX:.0%}, capital {CAPITAL:.0f} EUR)")
         print(df.to_string(formatters={k: "{:+.0%}".format for k in df.columns if k != "orders_yr"}
                            | {"orders_yr": "{:.0f}".format}))
         df.to_csv(f"research/crypto_crypto_{len(coins)}coins.csv")

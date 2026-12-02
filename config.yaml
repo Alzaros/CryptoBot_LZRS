@@ -71,6 +71,8 @@ costs:
 #   cash EUR (before): +575% net after tax; cash USDC: +644% net (same result
 #   before tax, the tax is only paid once, at the final withdrawal).
 #   Direct swaps alone (cash EUR) change almost nothing: +585%.
+#   Re-checked with the real Kraken pairs (research/crypto_crypto_tune.py):
+#   these settings stay the best; only the rebalance threshold really matters.
 routing:
   cash: USDC            # held when out of the market. EUR = every exit is a taxable sale.
                         # USDC = dollars: the EUR/USD rate moves its value (up or down).
