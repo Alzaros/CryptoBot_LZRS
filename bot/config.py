@@ -138,6 +138,9 @@ class CostConfig(BaseModel):
     # Slippage on those direct pairs (less liquid than EUR pairs). Also used
     # for every crypto/crypto pair by bot/routing.py.
     direct_slippage: float = Field(0.002, ge=0, lt=0.05)
+    # Measured slippage of specific pairs ({"TRX/BTC": 0.003}), which wins
+    # over slippage / direct_slippage. Fill it with: python -m scripts.measure_spreads
+    pair_slippage: dict[str, float] = {}
     # Live trading only: try a post-only limit order first (maker fee 0.40%
     # instead of 0.80% taker), fall back to a market order after this many
     # seconds. 0 = always market orders.

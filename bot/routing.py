@@ -135,11 +135,18 @@ def plan(deltas: dict[str, float], pairs: set[Pair], hubs: list[str], leg_cost: 
 
 
 def default_leg_cost(fee_rate: float, slippage: float, cross_slippage: float,
-                     liquid_quotes: tuple[str, ...] = ("EUR", "USD", "USDC")) -> Callable[[Pair], float]:
+                     liquid_quotes: tuple[str, ...] = ("EUR", "USD", "USDC"),
+                     per_pair: dict[str, float] | None = None) -> Callable[[Pair], float]:
     """Fee + slippage of one order: crypto/crypto pairs are less liquid than
-    fiat or stablecoin pairs, so they get a higher slippage."""
+    fiat or stablecoin pairs, so they get a higher slippage. per_pair
+    ({"TRX/BTC": 0.003}) overrides the slippage of a pair, e.g. with the
+    spreads measured by scripts/measure_spreads.py."""
+    per_pair = per_pair or {}
 
     def cost(pair: Pair) -> float:
+        known = per_pair.get(f"{pair[0]}/{pair[1]}")
+        if known is not None:
+            return fee_rate + known
         return fee_rate + (slippage if pair[1] in liquid_quotes else cross_slippage)
 
     return cost

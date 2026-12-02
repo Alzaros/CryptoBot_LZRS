@@ -72,13 +72,15 @@ def load(src: Path, fx_file: Path, coins):
 
 
 def simulate(cfg, prices: pd.DataFrame, coins, cash: str, hubs, swaps: bool, start: str, tax_rate: float = TAX,
-             thr_factor: float = 0.8):
+             thr_factor: float | None = 0.8, timeframe: str = "1d", with_equity: bool = False):
     """prices: EUR price of every asset (coins, USDC, EUR). Returns a dict of results."""
     cfg = cfg.model_copy(deep=True)
-    cfg.coins, cfg.timeframe = list(coins), "1d"
-    cfg.ensemble.rebalance_threshold = thr_factor / len(coins)
+    cfg.coins, cfg.timeframe = list(coins), timeframe
+    if thr_factor is not None:
+        cfg.ensemble.rebalance_threshold = thr_factor / len(coins)
     strat = EnsembleStrategy(cfg)
-    cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage)
+    cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage,
+                            per_pair=cfg.costs.pair_slippage)
     pairs = PAIRS
     via_cash = None if swaps else cash
     signal = prices[coins].div(prices[cash], axis=0) if cash == "BTC" else prices[coins]
@@ -157,9 +159,12 @@ def simulate(cfg, prices: pd.DataFrame, coins, cash: str, hubs, swaps: bool, sta
     final_tax = tax_rate * max(0.0, year_gain + crypto_value - acq)
     net = final - final_tax
     yrs = (eq.index[-1] - eq.index[0]).days / 365.25
-    return dict(net=net / CAPITAL - 1, net_yr=(net / CAPITAL) ** (1 / yrs) - 1,
+    out = dict(net=net / CAPITAL - 1, net_yr=(net / CAPITAL) ** (1 / yrs) - 1,
                 max_dd=(eq / eq.cummax() - 1).min(), orders_yr=n_orders / yrs, fees=fees / CAPITAL,
                 taxes_paid=(taxes + final_tax) / CAPITAL, taxed_sales_yr=taxable_sales / yrs / CAPITAL)
+    if with_equity:
+        out["equity"] = eq
+    return out
 
 
 def hold_btc(prices, start):
