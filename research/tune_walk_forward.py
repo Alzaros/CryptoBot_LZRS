@@ -1,5 +1,5 @@
-"""Réglages de la stratégie ensemble sur BTC, 2015 -> 2026, avec validation
-walk-forward (on choisit les réglages sur le passé, on mesure sur la suite).
+"""Ensemble strategy settings on BTC, 2015 -> 2026, with walk-forward
+validation (settings picked on the past, measured on what follows).
 
     python -m research.tune_walk_forward
 """

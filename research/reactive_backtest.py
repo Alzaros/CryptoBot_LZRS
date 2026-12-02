@@ -1,8 +1,8 @@
-"""Backtest de variantes plus réactives de la stratégie ensemble, BTC seul.
+"""Backtest of more reactive variants of the ensemble strategy, BTC only.
 
-Données : Bitstamp BTC/USD 1 min (github.com/ff137/bitstamp-btcusd-minute-data),
-regroupées en bougies de 30 min dans data/bitstamp/BTC_30m.csv.
-Frais : 0,40 % + 0,10 % de glissement par ordre (config.yaml).
+Data: Bitstamp BTC/USD 1 min (github.com/ff137/bitstamp-btcusd-minute-data),
+grouped into 30-min bars in data/bitstamp/BTC_30m.csv.
+Fees: 0.40% + 0.10% slippage per order (config.yaml).
 """
 import itertools, os, sys
 from concurrent.futures import ProcessPoolExecutor
@@ -13,18 +13,18 @@ from bot.data import load_prices
 
 START, SPLIT = "2021-06-01", "2025-01-01"   # 2021-06 -> warm-up of the 200-day averages before 2022
 HORIZONS = {
-    "actuel 20/50/100/200 j": [20, 50, 100, 200],
-    "court 5/10/20/50 j": [5, 10, 20, 50],
-    "tres court 1/3/7/14 j": [1, 3, 7, 14],
-    "ultra 6h/12h/1j/2j": [0.25, 0.5, 1, 2],
-    "un seul 3 j": [3],
-    "un seul 1 j": [1],
+    "current 20/50/100/200 d": [20, 50, 100, 200],
+    "short 5/10/20/50 d": [5, 10, 20, 50],
+    "very short 1/3/7/14 d": [1, 3, 7, 14],
+    "ultra 6h/12h/1d/2d": [0.25, 0.5, 1, 2],
+    "single 3 d": [3],
+    "single 1 d": [1],
 }
-EVERY = {"1x/jour": 24, "toutes les 4h": 4, "toutes les heures": 1, "en continu (30 min)": 0.5}
+EVERY = {"daily": 24, "every 4h": 4, "hourly": 1, "continuous (30 min)": 0.5}
 THR = [0.1, 0.2]
 BUF = [0.0, 0.02]
 VOL = [None, 0.5]
-# (frais, glissement) : sans frais, Kraken Pro maker 0,40 %, Kraken Pro taker 0,80 %
+# (fee, slippage): no fees, Kraken Pro maker 0.40%, Kraken Pro taker 0.80%
 COSTS = [(0.0, 0.0), (0.004, 0.0005), (0.008, 0.001)]
 _G = {}
 

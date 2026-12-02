@@ -1,18 +1,18 @@
-"""Trois idées testées contre la stratégie actuelle (2026-11-30) :
+"""Three ideas tested against the current strategy (2026-11-30):
 
-  2. Rentrer plus tôt : ajouter des moyennes courtes aux votes.
-  3. Sortir plus vite : stop suiveur, vendre une crypto qui perd X % depuis son
-     plus haut des N dernières heures (vérifié à chaque bougie), puis la
-     bloquer un temps. C'est l'"emergency exit" existant avec d'autres réglages.
-  4. Mise selon l'agitation du marché : volatilité cible (target_vol).
+  2. Get in earlier: add short averages to the votes.
+  3. Get out faster: trailing stop, sell a coin that loses X% from its high of
+     the last N hours (checked every bar), then block it for a while. This is
+     the existing "emergency exit" with other settings.
+  4. Size by market turbulence: target volatility (target_vol).
 
-Deux jeux de données :
-  A. BTC seul, bougies 30 min, 2015 -> 2026 (Bitstamp, data/bitstamp/BTC_30m.csv)
-  B. Panier BTC/ETH/XRP/TRX, bougies journalières, 2018 -> 05/2026 (CoinMetrics)
-Frais maker 0,40 % + 0,10 %. Chaque idée est testée seule, à partir des
-réglages actuels, puis jugée sur DEUX périodes séparées.
+Two datasets:
+  A. BTC only, 30-min bars, 2015 -> 2026 (Bitstamp, data/bitstamp/BTC_30m.csv)
+  B. BTC/ETH/XRP/TRX basket, daily bars, 2018 -> 05/2026 (CoinMetrics)
+Maker fee 0.40% + 0.10%. Each idea is tested alone, starting from the current
+settings, then judged over TWO separate periods.
 
-    python -m research.strategy_ideas <dossier des csv coinmetrics>
+    python -m research.strategy_ideas <coinmetrics csv dir>
 """
 import os
 import sys
@@ -26,17 +26,17 @@ from bot.config import load_config
 from bot.data import load_prices
 from research.basket_candidates import load as load_daily
 
-VARIANTS = {"actuel": {}}
-for name, h in {"+10 j": [10, 20, 50, 100, 200], "+5 j": [5, 20, 50, 100, 200],
-                "+5 +10 j": [5, 10, 20, 50, 100, 200], "10/20/50/100": [10, 20, 50, 100]}.items():
-    VARIANTS[f"2. moyennes {name}"] = {"horizons_days": h}
+VARIANTS = {"current": {}}
+for name, h in {"+10 d": [10, 20, 50, 100, 200], "+5 d": [5, 20, 50, 100, 200],
+                "+5 +10 d": [5, 10, 20, 50, 100, 200], "10/20/50/100": [10, 20, 50, 100]}.items():
+    VARIANTS[f"2. averages {name}"] = {"horizons_days": h}
 for drop in [0.08, 0.10, 0.15, 0.20]:
     for win in [72, 168]:
         for cool in [24, 168]:
-            VARIANTS[f"3. stop -{drop:.0%} sur {win} h, bloqué {cool} h"] = {
+            VARIANTS[f"3. stop -{drop:.0%} over {win} h, blocked {cool} h"] = {
                 "emergency_drop": drop, "emergency_window_hours": win, "emergency_cooldown_hours": cool}
 for tv in [None, 0.3, 0.4, 0.6, 0.8]:
-    VARIANTS[f"4. volatilité cible {tv or 'aucune'}"] = {"target_vol": tv}
+    VARIANTS[f"4. target volatility {tv or 'none'}"] = {"target_vol": tv}
 
 DATASETS = {"A": dict(start="2016-01-01", split="2021-01-01"), "B": dict(start="2018-01-01", split="2022-01-01")}
 _G = {}
@@ -88,7 +88,7 @@ def main():
     pd.set_option("display.width", 250)
     pd.set_option("display.max_rows", 200)
     for ds, d in DATASETS.items():
-        print(f"\n=== {ds}: {d['start']} -> fin, période 1 jusqu'à {d['split']} ===")
+        print(f"\n=== {ds}: {d['start']} -> end, period 1 until {d['split']} ===")
         print(df[df.data == ds].drop(columns="data").round(2).to_string(index=False))
 
 

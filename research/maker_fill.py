@@ -1,15 +1,14 @@
-"""Ordres limites "maker" : quelle part serait exécutée, et à quel prix ?
+"""Maker limit orders: what share would be filled, and at what price?
 
-On rejoue, sur l'historique 1 minute de Bitstamp (BTC/USD, 2022 -> 2026), un
-ordre posé chaque jour à 00:00 UTC (heure de décision du bot), à l'achat et à
-la vente. L'ordre est posé au dernier prix (approximation du meilleur prix
-acheteur / vendeur : l'écart sur BTC est minuscule). Il est considéré exécuté
-seulement si le prix passe STRICTEMENT au-delà (hypothèse prudente : on ne
-connaît pas notre place dans la file). Option : on re-pose l'ordre au nouveau
-prix toutes les `repeg` minutes. Au bout de `wait` minutes, le reste part au
-marché (frais taker).
+Replays, on Bitstamp 1-minute history (BTC/USD, 2022 -> 2026), one order
+posted every day at 00:00 UTC (the bot's decision time), on the buy and sell
+side. The order is posted at the last price (approximation of the best
+bid / ask: the BTC spread is tiny). It counts as filled only if the price goes
+STRICTLY beyond it (cautious: we don't know our place in the queue). Option:
+re-post the order at the new price every `repeg` minutes. After `wait`
+minutes, the rest goes to market (taker fee).
 
-Coût effectif = frais + écart entre le prix obtenu et le prix au moment de la décision.
+Effective cost = fee + gap between the price obtained and the price at decision time.
 """
 import sys
 import numpy as np
@@ -48,14 +47,14 @@ def main(path):
                     move = (mk / ref - 1) if side == "buy" else (ref / mk - 1)
                     costs.append(TAKER + SLIP + move)
             c = np.array(costs)
-            rows.append(dict(attente_min=wait, repose_min=repeg, sens=side, part_maker=fills / len(c),
-                             cout_moyen=c.mean(), cout_median=np.median(c)))
+            rows.append(dict(wait_min=wait, repost_min=repeg, side=side, maker_share=fills / len(c),
+                             mean_cost=c.mean(), median_cost=np.median(c)))
     out = pd.DataFrame(rows)
     pd.set_option("display.width", 200)
     print(out.round(4).to_string(index=False))
-    g = out.groupby(["attente_min", "repose_min"])[["part_maker", "cout_moyen"]].mean().round(4)
-    print("\nMoyenne achat + vente :\n", g.to_string())
-    print(f"\nRéférence : ordre au marché direct = {TAKER + SLIP:.2%} par ordre")
+    g = out.groupby(["wait_min", "repost_min"])[["maker_share", "mean_cost"]].mean().round(4)
+    print("\nAverage of buy + sell:\n", g.to_string())
+    print(f"\nReference: plain market order = {TAKER + SLIP:.2%} per order")
 
 if __name__ == "__main__":
     main(sys.argv[1])

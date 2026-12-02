@@ -1,11 +1,11 @@
-"""Idée d'Alban : le bot surveille en continu (toutes les 30 min) et n'agit que
-quand le signal est net. BTC seul, tout ou rien, rempli à l'ouverture suivante.
+"""Alban's idea: the bot watches continuously (every 30 min) and only acts
+when the signal is clear. BTC only, all or nothing, filled at the next open.
 
-Deux familles :
-  - "ema"     : achète quand le prix passe X % au-dessus de sa moyenne de N heures,
-                vend quand il passe X % en dessous (la marge évite les allers-retours).
-  - "cassure" : achète quand le prix dépasse son plus haut des N dernières heures,
-                vend quand il casse son plus bas des N/2 dernières heures.
+Two families:
+  - "ema"      buy when price goes X% above its N-hour average,
+               sell when it goes X% below (the band avoids round trips).
+  - "breakout" buy when price breaks its high of the last N hours,
+               sell when it breaks its low of the last N/2 hours.
 """
 import itertools
 import numpy as np
@@ -14,10 +14,10 @@ from bot.backtest import curve_stats
 from bot.data import load_prices
 
 SPLIT = "2025-01-01"
-COSTS = {"sans frais": 0.0, "maker 0,40 %": 0.0045, "taker 0,80 %": 0.009}
+COSTS = {"no fees": 0.0, "maker 0.40%": 0.0045, "taker 0.80%": 0.009}
 
 def sim(o, c, sig_in, sig_out, cost):
-    """sig_in/sig_out: booléens à la clôture de chaque barre. Rempli à l'ouverture suivante."""
+    """sig_in/sig_out: booleans at each bar close. Filled at the next open."""
     cash, qty, inpos = 1.0, 0.0, False
     eq = np.empty(len(c)); n = 0
     for t in range(len(c)):
@@ -39,8 +39,8 @@ def main():
         st = curve_stats(eq)
         years = (eq.index[-1] - eq.index[0]).days / 365.25
         w = lambda a, b=None: (eq.loc[a:b] if b else eq.loc[a:]).pipe(lambda x: x.iloc[-1] / x.iloc[0] - 1)
-        rows.append(dict(frais=costname, famille=fam, param1=p1, param2=p2, ret=st["return"], max_dd=st["max_drawdown"],
-                         sharpe=st["sharpe"], ordres_an=n_orders / years, p1=w(None, SPLIT), p2=w(SPLIT), last_3m=w("2026-09-01")))
+        rows.append(dict(fees=costname, family=fam, param1=p1, param2=p2, ret=st["return"], max_dd=st["max_drawdown"],
+                         sharpe=st["sharpe"], orders_yr=n_orders / years, p1=w(None, SPLIT), p2=w(SPLIT), last_3m=w("2026-09-01")))
     cv, ov = c.to_numpy(), o.to_numpy()
     for costname, cost in COSTS.items():
         for hours, band in itertools.product([12, 24, 72, 168, 480, 1200], [0.01, 0.02, 0.03, 0.05, 0.08]):
@@ -53,15 +53,15 @@ def main():
             hi = c.rolling(hours * 2).max().shift(1).to_numpy()
             lo = c.rolling(hours).min().shift(1).to_numpy()
             eq, n = sim(ov, cv, cv > hi, cv < lo, cost)
-            record("cassure", hours, hours // 2, eq, n, costname)
+            record("breakout", hours, hours // 2, eq, n, costname)
     df = pd.DataFrame(rows)
     df.to_csv("research/event_driven_results.csv", index=False)
     pd.set_option("display.width", 200); pd.set_option("display.max_rows", 300)
     for k in COSTS:
-        x = df[df.frais == k].sort_values("ret", ascending=False)
+        x = df[df.fees == k].sort_values("ret", ascending=False)
         print(f"\n=== {k} ===")
         print(x.head(10).round(3).to_string(index=False))
-        print("médiane:", x[["ret", "max_dd", "ordres_an"]].median().round(3).to_dict())
+        print("median:", x[["ret", "max_dd", "orders_yr"]].median().round(3).to_dict())
 
 if __name__ == "__main__":
     main()
