@@ -1,5 +1,6 @@
 """
-Live bot (paper trading for now).
+Live bot: simulated orders by default (MODE=paper), real Kraken orders only
+with MODE=live in .env.
 
 Commands:
     python -m bot.live run               # start the bot (systemd runs this)
@@ -7,6 +8,10 @@ Commands:
     python -m bot.live pause             # stop trading, keep positions (e.g. before a VPS update)
     python -m bot.live pause --to-eur    # stop trading AND sell everything to EUR
     python -m bot.live resume            # trade again (also clears a drawdown-guard pause)
+
+Paper and live keep separate state: state/ for paper, state/live/ for live
+(portfolio bookkeeping, equity history, pause file...). The commands above
+act on the mode set by MODE in .env.
 
 How a cycle works (every 30 minutes, just after the bar closes):
   1. Fetch the newly closed 30-minute bars from Kraken (public API).
@@ -202,6 +207,12 @@ class Bot:
         self._min_amounts: dict[str, float] = {}
         self.commands = None  # Telegram command loop, started by run_forever
         self._extra_prices: dict[str, float] = {}  # last known EUR price of USDC, hubs...
+        self._unpriced: set[str] = set()  # held assets with no EUR price (staked ETH.F, dust...): not managed
+
+    @property
+    def mode(self) -> str:
+        """Tag of every Telegram message: real orders or simulated ones."""
+        return t("LIVE") if getattr(self.broker, "live", False) else t("PAPER")
 
     # --- Startup ----------------------------------------------------------
     def warmup(self) -> None:
@@ -259,10 +270,16 @@ class Bot:
         the cash asset (e.g. USDC), the intermediaries, leftovers."""
         r = self.cfg.routing
         extra = {r.cash, *r.hubs, *(a for a, q in self.broker.p.qty.items() if q)} - set(self.cfg.coins) - {"EUR"}
-        for a in sorted(extra):
+        for a in sorted(extra - self._unpriced):
             try:
                 self._extra_prices[a] = self.market.price(a)
             except Exception:  # noqa: BLE001 - keep the last known price
+                if a not in self._extra_prices and a not in {r.cash, *r.hubs}:
+                    # Never priced: not something the bot bought (staked "ETH.F", dust from another
+                    # exchange...). Left out of the portfolio value for good, so it can't look like a drop.
+                    log.warning("%s has no EUR price on Kraken: left out of the portfolio", a)
+                    self._unpriced.add(a)
+                    continue
                 log.warning("Could not fetch the EUR price of %s", a)
             if a in self._extra_prices:
                 self.prices[a] = self._extra_prices[a]
@@ -362,14 +379,14 @@ class Bot:
 
         prices = self.price_history.load()
         prices = prices[[c for c in self.cfg.coins if c in prices]] if len(prices) else None
-        self.notify.send_photo(equity_chart_png(h, prices=prices), caption)
+        self.notify.send_photo(equity_chart_png(h, title=f"KrakenBot [{self.mode}]", prices=prices), caption)
         return None
 
     def orders_text(self, n: int = 10) -> str:
         fills = self.broker.p.fills[-n:][::-1]
         if not fills:
             return t("No orders yet.")
-        lines = [t("🧾 Last {n} orders [PAPER]", n=len(fills))]
+        lines = [t("🧾 Last {n} orders [{mode}]", n=len(fills), mode=self.mode)]
         for f in fills:
             icon = "🟢" if f["side"] == "buy" else "🔴"
             lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {_fill_text(f)}")
@@ -384,7 +401,7 @@ class Bot:
         week = h[h.index <= at - pd.Timedelta(days=7)]
         ref = week.iloc[-1] if len(week) else h.iloc[0]
         first = h.iloc[0]
-        lines = [t("📅 Weekly report [PAPER] - {value:.2f} EUR", value=last["value"])]
+        lines = [t("📅 Weekly report [{mode}] - {value:.2f} EUR", value=last["value"], mode=self.mode)]
 
         def line(label, a, b):
             bot_ret = b["value"] / a["value"] - 1
@@ -413,7 +430,7 @@ class Bot:
         fills = self.broker.rebalance(target, self.prices, reason, now, self._min_amounts)
         if fills:
             lines = [f"{'🟢' if f.side == 'buy' else '🔴'} {_fill_text(asdict(f))}" for f in fills]
-            self.notify.send(t("[PAPER] {reason}\n", reason=reason) + "\n".join(lines) +
+            self.notify.send(t("[{mode}] {reason}\n", reason=reason, mode=self.mode) + "\n".join(lines) +
                              t("\nPortfolio: {value:.2f} EUR", value=self.broker.value(self.prices)))
         return fills
 
@@ -421,10 +438,10 @@ class Bot:
     def status_text(self) -> str:
         p = self.broker.p
         value = self.broker.value(self.prices) if self.prices else p.cash
-        perf = value / p.start_value - 1
-        lines = [t("📊 KrakenBot [PAPER] - {value:.2f} EUR ({perf:+.1%} since {date})",
-                   value=value, perf=perf, date=p.started_at[:10]),
-                 t("Peak {peak:.2f} EUR | drawdown {dd:+.1%}", peak=p.peak, dd=value / p.peak - 1),
+        perf = value / p.start_value - 1 if p.start_value else 0.0
+        lines = [t("📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})",
+                   value=value, perf=perf, date=p.started_at[:10], mode=self.mode),
+                 t("Peak {peak:.2f} EUR | drawdown {dd:+.1%}", peak=p.peak, dd=value / p.peak - 1 if p.peak else 0.0),
                  f"EUR: {p.cash:.2f}"]
         others = [a for a, q in p.qty.items() if q and a not in self.cfg.coins]
         for c in self.cfg.coins + others:
@@ -504,8 +521,8 @@ class Bot:
         self.warmup()
         self.commands = TelegramCommands(self.notify, self.telegram_handlers())
         threading.Thread(target=self.commands.run_forever, daemon=True, name="telegram").start()
-        self.notify.send(t("🤖 KrakenBot started [PAPER], strategy '{strategy}' on {coins}\n",
-                           strategy=self.cfg.strategy_type, coins=", ".join(self.cfg.coins)) + self.status_text())
+        self.notify.send(t("🤖 KrakenBot started [{mode}], strategy '{strategy}' on {coins}\n",
+                           mode=self.mode, strategy=self.cfg.strategy_type, coins=", ".join(self.cfg.coins)) + self.status_text())
         last_error_alert = 0.0
         while True:
             _sleep_until_next_bar(self.cfg.bar_hours)
@@ -553,6 +570,33 @@ def setup_logging() -> None:
     log.addHandler(console)
 
 
+def state_dir_for(mode: str) -> Path:
+    """Paper and live never share state: a paper peak must not trigger the
+    real drawdown guard, and the live history starts from the real account."""
+    return Path("state") / "live" if mode == "live" else Path("state")
+
+
+def get_mode() -> str:
+    mode = os.getenv("MODE", "paper").strip().lower()
+    if mode not in ("paper", "live"):
+        sys.exit(f"MODE={mode} in .env: use paper (simulated orders) or live (real orders)")
+    return mode
+
+
+def make_broker(cfg: Config, mode: str, state_dir: Path):
+    if mode == "paper":
+        return PaperBroker(cfg, state_dir / "paper_portfolio.json")
+    import ccxt
+
+    from bot.kraken_broker import KrakenBroker
+
+    key, secret = os.getenv("KRAKEN_API_KEY"), os.getenv("KRAKEN_API_SECRET")
+    if not (key and secret):
+        sys.exit("MODE=live needs KRAKEN_API_KEY and KRAKEN_API_SECRET in .env")
+    ex = ccxt.kraken({"apiKey": key, "secret": secret, "enableRateLimit": True})
+    return KrakenBroker(cfg, ex, state_dir / "live_portfolio.json")
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["run", "status", "pause", "resume"])
@@ -562,8 +606,10 @@ def main() -> None:
 
     load_env()
     cfg = load_config(args.config)
-    control = Control(Path("state") / "control.json", cfg.routing.cash)
-    LanguageFile("state", cfg.language).load()
+    mode = get_mode()
+    state = state_dir_for(mode)
+    control = Control(state / "control.json", cfg.routing.cash)
+    LanguageFile(state, cfg.language).load()
 
     if args.command == "pause":
         print(control.pause(args.to_eur))
@@ -572,22 +618,21 @@ def main() -> None:
         print(control.resume())
         return
 
-    mode = os.getenv("MODE", "paper").lower()
-    if mode != "paper":
-        sys.exit("Only MODE=paper is available for now. Live trading will be added after paper validation.")
-
     from bot.market import KrakenMarket
 
-    broker = PaperBroker(cfg)
+    broker = make_broker(cfg, mode, state)
     if args.command == "status":
-        bot = Bot(cfg, KrakenMarket(cfg), broker, Notifier(token="", chat_id=""))
+        bot = Bot(cfg, KrakenMarket(cfg), broker, Notifier(token="", chat_id=""), state_dir=state)
         coins = cfg.coins
         bot.prices = {c: float(bot.market.closed_bars(c, cfg.timeframe, 2)["close"].iloc[-1]) for c in coins}
+        bot._update_extra_prices()
         print(bot.status_text())
         return
 
     setup_logging()
-    bot = Bot(cfg, KrakenMarket(cfg), broker, Notifier())
+    if mode == "live":
+        log.warning("LIVE MODE: real orders on Kraken")
+    bot = Bot(cfg, KrakenMarket(cfg), broker, Notifier(), state_dir=state)
     bot.run_forever()
 
 

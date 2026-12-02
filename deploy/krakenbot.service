@@ -7,7 +7,7 @@
 # Stop:    sudo systemctl stop krakenbot
 
 [Unit]
-Description=KrakenBot (paper trading)
+Description=KrakenBot (paper or live, set by MODE in .env)
 After=network-online.target
 Wants=network-online.target
 

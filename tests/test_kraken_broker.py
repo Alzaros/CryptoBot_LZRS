@@ -110,3 +110,26 @@ def test_crypto_to_crypto_uses_the_direct_pair():
     fills = broker.rebalance(np.array([0.0, 1.0]), prices, "test", pd.Timestamp.now(tz="UTC"))
     assert ex.symbols == ["ETH/BTC"]  # one swap, no sale to EUR
     assert fills[0].side == "buy" and fills[0].coin == "ETH" and fills[0].quote == "BTC"
+
+
+def test_live_bookkeeping_survives_restart(tmp_path):
+    cfg = Config(coins=["BTC"], costs={"limit_order_wait_s": 1})
+    ex = FakeExchange(limit_fills=True)
+    broker = KrakenBroker(cfg, ex, tmp_path / "live.json", sleep=lambda s: None, poll_s=0)
+    assert broker.value({"BTC": 50000.0}) == 200.0
+    assert broker.p.start_value == broker.p.peak == 200.0  # set at the first valuation
+    now = pd.Timestamp.now(tz="UTC")
+    ex.balance = {"EUR": 200.0, "BTC": 0.0}
+    broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", now)
+    again = KrakenBroker(cfg, ex, tmp_path / "live.json")
+    assert again.p.start_value == 200.0 and again.p.last_trade_time == now.isoformat()
+    assert len(again.p.fills) == 1 and again.hours_since_trade(now) == 0
+
+
+def test_live_mode_and_separate_state(monkeypatch):
+    from bot.live import get_mode, state_dir_for
+
+    monkeypatch.setenv("MODE", "live")
+    assert get_mode() == "live" and str(state_dir_for("live")) == "state/live"
+    monkeypatch.delenv("MODE")
+    assert get_mode() == "paper" and str(state_dir_for("paper")) == "state"
