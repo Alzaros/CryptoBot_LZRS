@@ -348,3 +348,24 @@ dead), it sends a Telegram alert, then a "back to normal" message, when:
   Compare before enabling:
   `python -m scripts.run_backtest --no-guard --yearly` vs the same with `--btc-filter`.
 - `bot.live` refuses `MODE=live` until paper trading has been validated.
+
+### Pre-production check (no real order)
+
+```bash
+python -m scripts.preflight                # on the VPS, with the keys in .env
+python -m scripts.preflight --no-telegram
+```
+
+Checks the keys, the pairs, the "Query funds" and "Create & modify orders"
+permissions (a BTC/EUR order sent with `validate=true`: Kraken checks it but
+never places it), that the key has NO withdrawal permission, your real fee vs
+`costs.fee_rate`, and Telegram. Then a dry run on your real balances: what the
+bot would do at the next daily decision, with estimated fees and any sale to
+EUR (taxable). Nothing is sent to Kraken.
+
+What live mode does with an account that already holds coins: it manages
+EVERY asset with a EUR price (EUR, BTC, ETH, USDC...). At the first decision
+where a gap exceeds the threshold, it moves every coin to its target weight
+and turns leftover EUR (5 EUR or more) into the cash asset (USDC) or into
+coins. Buying with EUR is not a taxable event in France; selling to EUR is.
+Staked / Earn balances (e.g. `ETH.F`) have no price and are left alone.
