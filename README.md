@@ -364,7 +364,7 @@ Back to paper: `MODE=paper` and restart.
   price (staked `ETH.F`, dust) are left out of its value and never traded.
 - Safety of real orders: a buy is sized so that its cost plus the taker fee
   (`costs.taker_fee_rate`) always fits in the balance; every order carries the
-  bot's Kraken `userref` and an expiry, and the bot's own orders left open by a
+  bot's Kraken `userref`, and the bot's own orders left open by a
   crash are cancelled before the next rebalance (orders placed by hand are
   never touched). A failed order does not stop the others: Telegram lists the
   failures and the rebalance is tried again at the next cycles (4 times).

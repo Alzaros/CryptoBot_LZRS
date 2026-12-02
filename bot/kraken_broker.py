@@ -280,10 +280,9 @@ class KrakenBroker:
             left = rounded(affordable(qty - filled, price, cost + fee, self.cfg.costs.fee_rate))
             if too_small(left, price):
                 break
-            # expiretm: Kraken drops the order by itself if the bot dies before cancelling it.
-            order = self.ex.create_order(sym, "limit", side, left, price,
-                                         {"postOnly": True, "userref": BOT_USERREF,
-                                          "expiretm": f"+{int(reprice) + 60}"})
+            # userref: if the bot dies before cancelling it, the order is found and
+            # cancelled before the next rebalance (cancel_bot_orders).
+            order = self.ex.create_order(sym, "limit", side, left, price, {"postOnly": True, "userref": BOT_USERREF})
             repost_at = min(deadline, time.monotonic() + reprice)
             try:
                 while True:
