@@ -59,7 +59,8 @@ class PaperBroker:
         self.path = Path(path)
         self.min_order_eur = min_order_eur
         self.cost = cfg.costs.fee_rate + cfg.costs.slippage
-        self.leg_cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage)
+        self.leg_cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage,
+                                         per_pair=cfg.costs.pair_slippage)
         self.pairs: set[Pair] = default_pairs(cfg)  # replaced by Kraken's real list at startup
         if self.path.exists():
             self.p = PaperPortfolio(**json.loads(self.path.read_text()))

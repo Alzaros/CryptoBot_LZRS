@@ -42,7 +42,8 @@ class KrakenBroker:
         markets = self.ex.load_markets() or {}
         self.pairs = {(m["base"], m["quote"]) for m in markets.values()
                       if "base" in m and m.get("active", True) is not False} or default_pairs(cfg)
-        self.leg_cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage)
+        self.leg_cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage,
+                                         per_pair=cfg.costs.pair_slippage)
         self.min_order_eur = 5.0
 
     def symbol(self, coin: str) -> str:

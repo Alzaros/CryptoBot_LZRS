@@ -223,6 +223,31 @@ between 0.7 and 0.9 / n jump around without a clear trend (+471% to +715%
 on one period, +229% to +520% on the other), so 0.8 / n is kept rather than
 picking the luckiest value.
 
+### Re-optimising for crypto/crypto (2026-12-02)
+
+Cheaper, tax-free swaps could make a more active bot worth it.
+`python -m research.crypto_crypto_optimize daily ...` sweeps 360 settings
+(trend lengths, threshold, decision every 1 / 3 / 7 days, buffer, volatility
+target) on both baskets, cash USDC, judged on two separate periods and after
+tax. Median results by setting:
+
+- Trading more does NOT pay: faster trend lengths, lower thresholds or
+  daily vs weekly decisions add orders without adding return. Each order
+  still costs the 0.40% maker fee whatever the pair.
+- Weekly decisions look best in the top 15, but it is luck: shifting the
+  weekday of the decision moves the result from +245% to +785% net (4 coins).
+  The daily decision gives the same result every day of the week.
+- Volatility target 0.5 clearly helps (lower drawdown, better worse period);
+  20/50/100/200-day trends stay the best lengths.
+- Conclusion: the current settings stay.
+
+Per-pair costs: `python -m scripts.measure_spreads` reads Kraken's order
+books and prints a `costs.pair_slippage` block (real price impact of each
+pair) to paste in `config.yaml`; routing then picks routes with those costs.
+`python -m research.crypto_crypto_optimize 30m <exchange-rates daily.csv>`
+re-runs the threshold / frequency test on 30-minute bars (4 h and 12 h
+decisions) with the bot's Binance data, including SOL.
+
 ## Running the paper bot
 
 ```bash

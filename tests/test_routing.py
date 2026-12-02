@@ -115,3 +115,11 @@ def test_unknown_cash_price_uses_eur(tmp_path):
     prices = {k: v for k, v in PRICES.items() if k != "USDC"}
     fills = b.rebalance(np.array([0.5, 0.0, 0.0]), prices, "entry", NOW)
     assert [(f.coin, f.quote) for f in fills] == [("BTC", "EUR")]
+
+
+def test_measured_pair_cost_changes_the_route():
+    # By default ETH -> XRP goes through USDC (liquid pairs, lower slippage).
+    assert best_route("ETH", "XRP", PAIRS, ["BTC", "USDC"], COST) == [("ETH", "USDC"), ("XRP", "USDC")]
+    # Measured: the /BTC pairs are in fact tighter, so BTC wins.
+    cost = default_leg_cost(0.004, 0.001, 0.002, per_pair={"ETH/BTC": 0.0002, "XRP/BTC": 0.0002})
+    assert best_route("ETH", "XRP", PAIRS, ["BTC", "USDC"], cost) == [("ETH", "BTC"), ("XRP", "BTC")]
