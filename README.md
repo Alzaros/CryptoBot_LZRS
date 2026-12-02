@@ -235,7 +235,7 @@ tax. Median results by setting:
   daily vs weekly decisions add orders without adding return. Each order
   still costs the 0.40% maker fee whatever the pair.
 - Weekly decisions look best in the top 15, but it is luck: shifting the
-  weekday of the decision moves the result from +242% to +785% net (4 coins).
+  weekday of the decision moves the result from +245% to +785% net (4 coins).
   The daily decision gives the same result every day of the week.
 - Volatility target 0.5 clearly helps (lower drawdown, better worse period);
   20/50/100/200-day trends stay the best lengths.
