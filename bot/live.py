@@ -28,6 +28,7 @@ import logging
 import os
 import sys
 import time
+from dataclasses import asdict
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -99,7 +100,7 @@ class Control:
     def pause(self, to_eur: bool, reason: str = "manual") -> str:
         self.write(paused=True, to_eur=to_eur, reason=reason)
         if to_eur:
-            return "⏸️ Paused. Positions will be sold to EUR at the next cycle (max 30 min)."
+            return "⏸️ Paused. Positions will be sold to cash (EUR or USDC, see routing.cash) at the next cycle (max 30 min)."
         return "⏸️ Paused. Positions are kept. Resume with /resume."
 
     def resume(self) -> str:
@@ -166,6 +167,13 @@ class PriceHistory:
 # ----------------------------------------------------------------------
 # The bot
 # ----------------------------------------------------------------------
+def _fill_text(f: dict) -> str:
+    """'sell 0.5 ETH @ 0.0312 BTC (1234.56 EUR)' - old fills have no quote: EUR."""
+    quote = f.get("quote", "EUR")
+    price = f"{f['price']:,.2f}" if quote in ("EUR", "USD", "USDC") else f"{f['price']:.6g}"
+    return f"{f['side']} {f['qty']:.6g} {f['coin']} @ {price} {quote} ({f['value']:.2f} EUR)"
+
+
 def _align(frames: dict[str, pd.DataFrame], coins: list[str]) -> pd.DataFrame:
     """Closes of all coins on their common timestamps."""
     closes = pd.DataFrame({c: frames[c]["close"] for c in coins}).dropna()
@@ -209,6 +217,12 @@ class Bot:
             self._min_amounts = {c: self.market.min_amount(c) for c in coins}
         except Exception:  # noqa: BLE001 - not critical, the 5 EUR floor still applies
             log.warning("Could not load Kraken minimum order sizes")
+        if hasattr(self.market, "pairs"):
+            try:
+                self.broker.pairs = self.market.pairs()  # real crypto/crypto pairs (ETH/BTC...)
+            except Exception:  # noqa: BLE001 - fall back to EUR pairs only
+                log.warning("Could not load Kraken pairs: every order goes through EUR")
+        self._update_extra_prices()
         log.info("Warmup done: %d daily + %d 30-min bars, ready=%s", len(daily), len(bars), self.strategy.ready)
 
     # --- One cycle -----------------------------------------------------------
@@ -229,9 +243,23 @@ class Bot:
             decision_due |= self.strategy.is_decision_bar
         self.last_bar = bars.index[-1]
         self.prices = bars.iloc[-1].to_dict()
+        self._update_extra_prices()
         fills = self._decide(now, decision_due)
         self._after_cycle(now)
         return fills
+
+    def _update_extra_prices(self) -> None:
+        """EUR price of the assets outside the basket that the bot may hold:
+        the cash asset (e.g. USDC), the intermediaries, leftovers."""
+        r = self.cfg.routing
+        extra = {r.cash, *r.hubs, *(a for a, q in self.broker.p.qty.items() if q)} - set(self.cfg.coins) - {"EUR"}
+        if not extra or not hasattr(self.market, "price"):
+            return
+        for a in sorted(extra):
+            try:
+                self.prices[a] = self.market.price(a)
+            except Exception:  # noqa: BLE001 - keep the last known price
+                log.warning("Could not fetch the EUR price of %s", a)
 
     def _decide(self, now: pd.Timestamp, decision_due: bool | None = None) -> list:
         coins = self.cfg.coins
@@ -249,7 +277,7 @@ class Bot:
         fills = []
         if ctl.get("paused"):
             if ctl.get("to_eur") and self.broker.weights(self.prices).sum() > 0.001:
-                fills = self._trade(np.zeros(len(coins)), "maintenance: move to EUR", now)
+                fills = self._trade(np.zeros(len(coins)), f"maintenance: move to {self.cfg.routing.cash}", now)
             self.broker.save()
             return fills
 
@@ -259,7 +287,7 @@ class Bot:
             self.control.write(paused=True, to_eur=True, reason="drawdown guard")
             self.notify.send(
                 f"🛑 Drawdown guard: portfolio {value:.2f} EUR, {value / p.peak - 1:.1%} below its peak.\n"
-                "Everything sold to EUR, bot paused. Resume with /resume (Telegram) or: python -m bot.live resume"
+                f"Everything sold to {self.cfg.routing.cash}, bot paused. Resume with /resume (Telegram) or: python -m bot.live resume"
             )
             return fills
 
@@ -271,7 +299,8 @@ class Bot:
             target = current.copy()
             target[hit] = 0.0
             reason = self.emergency.reason(hit)
-            self.notify.send(f"🚨 {reason[0].upper() + reason[1:]}.\nSelling to EUR now; the other coins are kept.")
+            self.notify.send(f"🚨 {reason[0].upper() + reason[1:]}.\n"
+                             f"Selling to {self.cfg.routing.cash} now; the other coins are kept.")
             fills = self._trade(target, reason, now)
             self.broker.save()
             return fills
@@ -333,8 +362,7 @@ class Bot:
         lines = [f"🧾 Last {len(fills)} orders [PAPER]"]
         for f in fills:
             icon = "🟢" if f["side"] == "buy" else "🔴"
-            lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {f['side']} {f['qty']:.6g} {f['coin']} "
-                         f"@ {f['price']:,.2f} ({f['value']:.2f} EUR)")
+            lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {_fill_text(f)}")
         return "\n".join(lines)
 
     def weekly_report(self, at: pd.Timestamp) -> str:
@@ -374,8 +402,7 @@ class Bot:
     def _trade(self, target: np.ndarray, reason: str, now: pd.Timestamp) -> list:
         fills = self.broker.rebalance(target, self.prices, reason, now, self._min_amounts)
         if fills:
-            lines = [f"{'🟢' if f.side == 'buy' else '🔴'} {f.side.upper()} {f.qty:.6g} {f.coin} @ {f.price:,.2f} "
-                     f"({f.value:.2f} EUR)" for f in fills]
+            lines = [f"{'🟢' if f.side == 'buy' else '🔴'} {_fill_text(asdict(f))}" for f in fills]
             self.notify.send(f"[PAPER] {reason}\n" + "\n".join(lines) +
                              f"\nPortfolio: {self.broker.value(self.prices):.2f} EUR")
         return fills
@@ -388,7 +415,8 @@ class Bot:
         lines = [f"📊 KrakenBot [PAPER] - {value:.2f} EUR ({perf:+.1%} since {p.started_at[:10]})",
                  f"Peak {p.peak:.2f} EUR | drawdown {value / p.peak - 1:+.1%}",
                  f"EUR: {p.cash:.2f}"]
-        for c in self.cfg.coins:
+        others = [a for a, q in p.qty.items() if q and a not in self.cfg.coins]
+        for c in self.cfg.coins + others:
             q = p.qty.get(c, 0.0)
             if q and c in self.prices:
                 lines.append(f"{c}: {q:.6g} ({q * self.prices[c]:.2f} EUR, {q * self.prices[c] / value:.0%})")
@@ -411,7 +439,7 @@ class Bot:
         out = []
         d = self.last_decision
         if d:
-            wanted = ", ".join(f"{c} {w:.0%}" for c, w in zip(self.cfg.coins, d["target"]) if w > 0.001) or "all EUR"
+            wanted = ", ".join(f"{c} {w:.0%}" for c, w in zip(self.cfg.coins, d["target"]) if w > 0.001) or f"all {self.cfg.routing.cash}"
             verdict = "orders placed" if d["traded"] else "no order (gap below the rebalance threshold)"
             out.append(f"🧠 Last decision {d['time']:%d/%m %H:%M} UTC: target {wanted} -> {verdict}")
             out.append(f"   {d['reason']}")

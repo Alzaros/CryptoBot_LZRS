@@ -90,3 +90,23 @@ def test_unfilled_limit_is_reposted_before_market(monkeypatch):
     fills = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC"))
     assert [c[0] for c in ex.created] == ["limit", "limit"]
     assert fills and fills[0].qty > 0
+
+
+def test_crypto_to_crypto_uses_the_direct_pair():
+    class CrossExchange(FakeExchange):
+        def load_markets(self):
+            return {s: {"base": s.split("/")[0], "quote": s.split("/")[1]}
+                    for s in ["BTC/EUR", "ETH/EUR", "ETH/BTC"]}
+
+        def create_order(self, sym, type_, side, qty, price=None, params=None):
+            self.symbols = getattr(self, "symbols", []) + [sym]
+            return super().create_order(sym, type_, side, qty, price, params)
+
+    cfg = Config(coins=["BTC", "ETH"], costs={"limit_order_wait_s": 1})
+    ex = CrossExchange(limit_fills=True)
+    ex.balance = {"EUR": 0.0, "BTC": 0.004, "ETH": 0.0}
+    broker = KrakenBroker(cfg, ex, sleep=lambda s: None, poll_s=0)
+    prices = {"BTC": 50000.0, "ETH": 2500.0}
+    fills = broker.rebalance(np.array([0.0, 1.0]), prices, "test", pd.Timestamp.now(tz="UTC"))
+    assert ex.symbols == ["ETH/BTC"]  # one swap, no sale to EUR
+    assert fills[0].side == "buy" and fills[0].coin == "ETH" and fills[0].quote == "BTC"

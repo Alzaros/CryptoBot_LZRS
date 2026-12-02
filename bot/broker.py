@@ -5,7 +5,9 @@ PaperBroker: SIMULATED orders at real prices, fees and slippage included.
 Nothing is sent to Kraken. The simulated portfolio is saved to
 state/paper_portfolio.json so it survives restarts and reboots.
 
-(A real broker will be added later, and only after an explicit go.)
+Orders follow bot/routing.py: a coin that shrinks pays directly for one that
+grows (ETH/BTC, SOL/BTC... or through BTC / USDC), and the rest of the
+portfolio sits in the cash asset of config.yaml (routing.cash: EUR or USDC).
 """
 
 import json
@@ -16,29 +18,36 @@ import numpy as np
 import pandas as pd
 
 from bot.config import Config
+from bot.routing import Leg, Pair, default_leg_cost, plan
 
 
 @dataclass
 class Fill:
     time: str
-    side: str
+    side: str        # "buy" or "sell" of `coin`, against `quote`
     coin: str
     qty: float
-    price: float
-    value: float
-    fee: float
+    price: float     # price of 1 coin, in `quote`
+    value: float     # EUR value traded, before fees
+    fee: float       # EUR
     reason: str
+    quote: str = "EUR"
 
 
 @dataclass
 class PaperPortfolio:
-    cash: float
-    qty: dict[str, float]
+    cash: float                  # EUR
+    qty: dict[str, float]        # every other asset: basket coins, USDC, hubs...
     peak: float
     start_value: float
     started_at: str
     last_trade_time: str | None = None
     fills: list[dict] = field(default_factory=list)
+
+
+def default_pairs(cfg: Config) -> set[Pair]:
+    """Pairs assumed when Kraken's list is not known yet: every asset against EUR."""
+    return {(a, "EUR") for a in {*cfg.coins, cfg.routing.cash, *cfg.routing.hubs} if a != "EUR"}
 
 
 class PaperBroker:
@@ -47,6 +56,8 @@ class PaperBroker:
         self.path = Path(path)
         self.min_order_eur = min_order_eur
         self.cost = cfg.costs.fee_rate + cfg.costs.slippage
+        self.leg_cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage)
+        self.pairs: set[Pair] = default_pairs(cfg)  # replaced by Kraken's real list at startup
         if self.path.exists():
             self.p = PaperPortfolio(**json.loads(self.path.read_text()))
             for c in cfg.coins:  # coin added to the basket since last time
@@ -63,6 +74,16 @@ class PaperBroker:
         tmp.write_text(json.dumps(asdict(self.p), indent=2))
         tmp.replace(self.path)  # atomic write: never a half-written file
 
+    # Balances of any asset, EUR included.
+    def balance(self, asset: str) -> float:
+        return self.p.cash if asset == "EUR" else self.p.qty.get(asset, 0.0)
+
+    def _add(self, asset: str, q: float) -> None:
+        if asset == "EUR":
+            self.p.cash += q
+        else:
+            self.p.qty[asset] = self.p.qty.get(asset, 0.0) + q
+
     def value(self, prices: dict[str, float]) -> float:
         return self.p.cash + sum(q * prices[c] for c, q in self.p.qty.items() if q and c in prices)
 
@@ -77,31 +98,29 @@ class PaperBroker:
 
     def rebalance(self, target: np.ndarray, prices: dict[str, float], reason: str, now: pd.Timestamp,
                   min_amounts: dict[str, float] | None = None) -> list[Fill]:
-        """Move the portfolio towards the target weights. Sells first, then buys."""
-        min_amounts = min_amounts or {}
-        coins = self.cfg.coins
-        total = self.value(prices)
-        delta = {c: target[i] * total - self.p.qty.get(c, 0.0) * prices[c] for i, c in enumerate(coins)}
+        """Move the portfolio towards the target weights (the rest in the cash
+        asset), with the orders chosen by bot/routing.py."""
+        prices = {**prices, "EUR": 1.0}
+        held = {a: self.balance(a) * prices[a] for a in [*self.p.qty, "EUR"] if a in prices}
+        legs = plan_rebalance(self.cfg, target, held, prices, self.pairs, self.leg_cost, self.min_order_eur)
+        # A coin leaving the basket entirely: its last order takes the whole
+        # balance, so no dust is left behind.
+        last_leg = {leg.src: i for i, leg in enumerate(legs) if leg.stage == 0}
         fills = []
-        for c in sorted(delta, key=delta.get):  # negatives (sells) first
-            dv, px = delta[c], prices[c]
-            if dv < 0:
-                q = self.p.qty[c] if target[coins.index(c)] == 0 else min(self.p.qty[c], -dv / px)
-            else:
-                q = min(dv, self.p.cash) / px
-            if q <= 0 or q * px < self.min_order_eur or q < min_amounts.get(c, 0):
+        for i, leg in enumerate(legs):
+            base, quote = leg.pair
+            sell_all = (leg.src in self.cfg.coins and target[self.cfg.coins.index(leg.src)] == 0
+                        and last_leg.get(leg.src) == i)
+            have = self.balance(leg.src) * prices[leg.src]
+            v = have if sell_all else min(leg.value, have)
+            q_src = self.balance(leg.src) if sell_all else v / prices[leg.src]
+            q_base = v / prices[base]
+            if v < self.min_order_eur or q_base < (min_amounts or {}).get(base, 0):
                 continue  # too small for Kraken
-            gross = q * px
-            fee = gross * self.cost
-            if dv < 0:
-                self.p.qty[c] -= q
-                self.p.cash += gross - fee
-                side = "sell"
-            else:
-                self.p.qty[c] += (gross - fee) / px
-                self.p.cash -= gross
-                side = "buy"
-            f = Fill(now.isoformat(), side, c, q, px, gross, fee, reason)
+            fee = v * self.leg_cost(leg.pair)
+            self._add(leg.src, -q_src)
+            self._add(leg.dst, (v - fee) / prices[leg.dst])
+            f = Fill(now.isoformat(), leg.side, base, q_base, prices[base] / prices[quote], v, fee, reason, quote)
             self.p.fills.append(asdict(f))
             fills.append(f)
         if fills:
@@ -109,3 +128,19 @@ class PaperBroker:
             self.p.fills = self.p.fills[-500:]
         self.save()
         return fills
+
+
+def plan_rebalance(cfg: Config, target: np.ndarray, held: dict[str, float], prices: dict[str, float],
+                   pairs: set[Pair], leg_cost, min_order: float) -> list[Leg]:
+    """Orders (legs) from the current holdings (EUR value of each asset) to the
+    target weights of the basket coins. Whatever is not in the basket goes to
+    the cash asset (cfg.routing.cash); small leftovers are left alone."""
+    r = cfg.routing
+    total = sum(held.values())
+    deltas = {c: target[i] * total - held.get(c, 0.0) for i, c in enumerate(cfg.coins)}
+    for a, v in held.items():
+        if a not in deltas and a != r.cash and v >= min_order:
+            deltas[a] = -v  # e.g. EUR left over after switching cash to USDC
+    deltas[r.cash] = deltas.get(r.cash, 0.0) - sum(deltas.values())
+    hubs = [h for h in r.hubs if h != "EUR"]
+    return plan(deltas, pairs, hubs, leg_cost, min_order, via_cash=None if r.swaps else r.cash)

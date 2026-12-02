@@ -4,7 +4,7 @@ REAL order execution on Kraken (prepared, NOT enabled).
 bot/live.py refuses to start in live mode for now: this class only exists so
 it can be reviewed and tested before any real money is involved.
 
-Order logic, per coin:
+Order logic, per order:
   1. Round the quantity to Kraken's precision and skip orders below Kraken's
      minimum size.
   2. Try a post-only LIMIT order at the best bid (buy) / best ask (sell):
@@ -15,7 +15,9 @@ Order logic, per coin:
      order for the remainder.
   Replay on 2022-2026 BTC minute data (research/maker_fill.py): 2 min without
   re-posting -> ~80% filled as maker; 10 min re-posting every 2 min -> ~100%.
-Sells are executed before buys so the EUR is available.
+Orders are planned by bot/routing.py: a coin that shrinks pays directly for
+one that grows (ETH/BTC...), or through BTC / USDC when there is no direct
+pair. Legs out of an intermediary run after the legs that fill it.
 """
 
 import logging
@@ -24,8 +26,9 @@ import time
 import numpy as np
 import pandas as pd
 
-from bot.broker import Fill
+from bot.broker import Fill, default_pairs, plan_rebalance
 from bot.config import Config
+from bot.routing import default_leg_cost
 
 log = logging.getLogger("krakenbot")
 
@@ -36,7 +39,11 @@ class KrakenBroker:
         self.ex = exchange  # an authenticated ccxt.kraken instance
         self.sleep = sleep
         self.poll_s = poll_s
-        self.ex.load_markets()
+        markets = self.ex.load_markets() or {}
+        self.pairs = {(m["base"], m["quote"]) for m in markets.values()
+                      if "base" in m and m.get("active", True) is not False} or default_pairs(cfg)
+        self.leg_cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage)
+        self.min_order_eur = 5.0
 
     def symbol(self, coin: str) -> str:
         return f"{coin}/{self.cfg.quote}"
@@ -46,37 +53,49 @@ class KrakenBroker:
         total = self.ex.fetch_balance().get("total", {})
         return {k: float(v or 0) for k, v in total.items()}
 
+    def _held(self, prices: dict[str, float], b: dict[str, float] | None = None) -> dict[str, float]:
+        """EUR value of every asset held that has a price (EUR, coins, USDC...)."""
+        b = self.balances() if b is None else b
+        prices = {**prices, "EUR": 1.0}
+        return {a: q * prices[a] for a, q in b.items() if q and a in prices}
+
     def value(self, prices: dict[str, float]) -> float:
-        b = self.balances()
-        return b.get(self.cfg.quote, 0.0) + sum(b.get(c, 0.0) * prices[c] for c in self.cfg.coins)
+        return sum(self._held(prices).values())
 
     def weights(self, prices: dict[str, float]) -> np.ndarray:
-        b = self.balances()
-        v = b.get(self.cfg.quote, 0.0) + sum(b.get(c, 0.0) * prices[c] for c in self.cfg.coins)
-        return np.array([b.get(c, 0.0) * prices[c] / v for c in self.cfg.coins])
+        held = self._held(prices)
+        v = sum(held.values())
+        return np.array([held.get(c, 0.0) / v for c in self.cfg.coins])
 
     # --- Orders ---------------------------------------------------------------
     def rebalance(self, target: np.ndarray, prices: dict[str, float], reason: str, now: pd.Timestamp,
                   min_amounts: dict[str, float] | None = None) -> list[Fill]:
+        """Orders chosen by bot/routing.py: direct crypto/crypto pairs when they
+        exist, otherwise through BTC / USDC; the rest goes to routing.cash."""
+        prices = {**prices, "EUR": 1.0}
         b = self.balances()
-        cash = b.get(self.cfg.quote, 0.0)
-        total = cash + sum(b.get(c, 0.0) * prices[c] for c in self.cfg.coins)
-        deltas = {c: target[i] * total - b.get(c, 0.0) * prices[c] for i, c in enumerate(self.cfg.coins)}
+        legs = plan_rebalance(self.cfg, target, self._held(prices, b), prices, self.pairs, self.leg_cost,
+                              self.min_order_eur)
+        last_leg = {leg.src: i for i, leg in enumerate(legs) if leg.stage == 0}
         fills = []
-        for coin in sorted(deltas, key=deltas.get):  # sells first
-            dv = deltas[coin]
-            side = "sell" if dv < 0 else "buy"
-            qty = b.get(coin, 0.0) if side == "sell" and target[self.cfg.coins.index(coin)] == 0 else abs(dv) / prices[coin]
-            if side == "buy":
-                qty = min(qty, cash * 0.995 / prices[coin])  # keep a margin for fees
-            fill = self._execute(coin, side, qty, reason, now)
+        for i, leg in enumerate(legs):
+            base, quote = leg.pair
+            have = b.get(leg.src, 0.0)
+            if leg.side == "sell":  # we give the base
+                sell_all = (leg.src in self.cfg.coins and target[self.cfg.coins.index(leg.src)] == 0
+                            and last_leg.get(leg.src) == i)
+                qty = have if sell_all else min(have, leg.value / prices[base])
+            else:  # we give the quote to get the base; keep a margin for fees
+                qty = min(leg.value, have * prices[quote] * 0.995) / prices[base]
+            fill = self._execute(leg.symbol, side=leg.side, qty=qty, reason=reason, now=now, prices=prices)
             if fill:
                 fills.append(fill)
-                cash += fill.value - fill.fee if side == "sell" else -(fill.value + fill.fee)
+                b = self.balances()  # the next leg may spend what this one received
         return fills
 
-    def _execute(self, coin: str, side: str, qty: float, reason: str, now: pd.Timestamp) -> Fill | None:
-        sym = self.symbol(coin)
+    def _execute(self, sym: str, side: str, qty: float, reason: str, now: pd.Timestamp,
+                 prices: dict[str, float]) -> Fill | None:
+        base, quote = sym.split("/")
         market = self.ex.market(sym)
         min_qty = float(((market.get("limits") or {}).get("amount") or {}).get("min") or 0)
         qty = float(self.ex.amount_to_precision(sym, qty)) if qty > 0 else 0.0
@@ -121,5 +140,6 @@ class KrakenBroker:
         if filled <= 0:
             return None
         avg = cost / filled
-        log.info("LIVE %s %.8g %s @ %.2f (fee %.4f)", side, filled, coin, avg, fee)
-        return Fill(now.isoformat(), side, coin, filled, avg, cost, fee, reason)
+        to_eur = prices.get(quote, 1.0)  # cost and fee are in the quote currency
+        log.info("LIVE %s %.8g %s @ %.8g %s (fee %.6g %s)", side, filled, base, avg, quote, fee, quote)
+        return Fill(now.isoformat(), side, base, filled, avg, cost * to_eur, fee * to_eur, reason, quote)

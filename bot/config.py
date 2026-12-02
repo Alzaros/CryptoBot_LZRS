@@ -135,7 +135,8 @@ class CostConfig(BaseModel):
     # A jump SOL -> XRP still takes two orders.
     # Check available pairs with: python -m scripts.check_pairs
     direct_pairs: list[str] = []
-    # Slippage on those direct pairs (less liquid than EUR pairs).
+    # Slippage on those direct pairs (less liquid than EUR pairs). Also used
+    # for every crypto/crypto pair by bot/routing.py.
     direct_slippage: float = Field(0.002, ge=0, lt=0.05)
     # Live trading only: try a post-only limit order first (maker fee 0.40%
     # instead of 0.80% taker), fall back to a market order after this many
@@ -143,6 +144,35 @@ class CostConfig(BaseModel):
     limit_order_wait_s: int = Field(600, ge=0)
     # Re-post an unfilled limit order at the new best price this often.
     limit_reprice_s: int = Field(120, gt=0)
+
+
+class RoutingConfig(BaseModel):
+    """How orders move money between assets (bot/routing.py)."""
+
+    # Asset held when the strategy is out of the market (the "rest" of the
+    # portfolio). "EUR": every exit is a sale to EUR, taxable in France.
+    # "USDC": the bot never touches EUR; exchanges between crypto-assets,
+    # stablecoins included, are not taxable in France (only the withdrawal to
+    # EUR is). Holding USDC = holding dollars: the EUR/USD rate moves its value.
+    cash: str = "EUR"
+    # Exchange a coin that shrinks directly for one that grows (ETH -> SOL)
+    # instead of selling to cash and buying back. False = everything goes
+    # through the cash asset, like before.
+    swaps: bool = True
+    # Intermediaries used when Kraken has no direct pair (XRP -> BTC -> TRX).
+    # The cheapest route (fee + slippage of each order) is chosen. EUR is
+    # only used as a last resort (a sale to EUR is taxable).
+    hubs: list[str] = ["BTC", "USDC"]
+
+    @field_validator("cash")
+    @classmethod
+    def _upper(cls, v: str) -> str:
+        return v.upper()
+
+    @field_validator("hubs")
+    @classmethod
+    def _upper_list(cls, v: list[str]) -> list[str]:
+        return [h.upper() for h in v]
 
 
 class BacktestConfig(BaseModel):
@@ -164,6 +194,7 @@ class Config(BaseModel):
     rotation: RotationConfig = RotationConfig()
     risk: RiskConfig = RiskConfig()
     costs: CostConfig = CostConfig()
+    routing: RoutingConfig = RoutingConfig()
     backtest: BacktestConfig = BacktestConfig()
 
     @field_validator("coins")

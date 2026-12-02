@@ -1,6 +1,7 @@
 """
 Check on Kraken (public data, no key) which pairs exist for the coins of
-config.yaml: against EUR, and directly against BTC / ETH.
+config.yaml: against EUR, and directly against BTC / ETH / USDC
+(crypto/crypto orders, see bot/routing.py).
 Also shows the minimum order size.
 
     python -m scripts.check_pairs
@@ -23,15 +24,15 @@ def main() -> None:
     coins = [c.strip().upper() for c in args.coins.split(",")] if args.coins else cfg.coins
 
     markets = ccxt.kraken().load_markets()
-    print(f"{'Coin':<8}{'/EUR':<10}{'/BTC':<10}{'/ETH':<10}{'min size':>12}")
+    print(f"{'Coin':<8}{'/EUR':<10}{'/BTC':<10}{'/ETH':<10}{'/USDC':<10}{'min size':>12}")
     for coin in coins:
         cells = []
-        for quote in ("EUR", "BTC", "ETH"):
+        for quote in ("EUR", "BTC", "ETH", "USDC"):
             m = markets.get(f"{coin}/{quote}")
             cells.append("yes" if m and m.get("active", True) else "-")
         m = markets.get(f"{coin}/EUR")
         mini = (m or {}).get("limits", {}).get("amount", {}).get("min")
-        print(f"{coin:<8}{cells[0]:<10}{cells[1]:<10}{cells[2]:<10}{(mini or '-'):>12}")
+        print(f"{coin:<8}" + "".join(f"{c:<10}" for c in cells) + f"{(mini or '-'):>12}")
 
 
 if __name__ == "__main__":
