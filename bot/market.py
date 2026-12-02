@@ -36,6 +36,18 @@ class KrakenMarket:
         m = self._markets.get(self.symbol(coin), {})
         return float(((m.get("limits") or {}).get("amount") or {}).get("min") or 0)
 
+    def pairs(self) -> set[tuple[str, str]]:
+        """Every active spot pair on Kraken, as (base, quote): ("ETH", "BTC")..."""
+        if self._markets is None:
+            self._markets = self._retry(self.ex.load_markets)
+        return {(m["base"], m["quote"]) for m in self._markets.values()
+                if m.get("spot", True) and m.get("active", True) is not False}
+
+    def price(self, asset: str) -> float:
+        """Last EUR price of an asset outside the basket (e.g. USDC)."""
+        t = self._retry(lambda: self.ex.fetch_ticker(f"{asset}/{self.cfg.quote}"))
+        return float(t["last"])
+
     @staticmethod
     def _retry(fn, attempts: int = 3):
         for i in range(attempts):

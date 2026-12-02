@@ -48,6 +48,7 @@ bot/
   rotation.py            "rotation" strategy
   live.py                live bot: run / status / pause / resume
   broker.py              paper broker (simulated orders, saved portfolio)
+  routing.py             crypto/crypto order routing (direct pair, BTC / USDC, cash asset)
   market.py              live Kraken prices (public API)
   notifier.py            Telegram notifications and commands
   charts.py              portfolio chart (PNG) sent on Telegram
@@ -154,6 +155,44 @@ optional trailing stop (`rotation.trailing_stop`, also `--trailing` in
 `run_backtest`). The satellite tries to ride a big rally while it can cost at
 most its own share. The script compares every mix with the core alone, over
 both periods and with walk-forward. The running bot does not use it.
+
+## Crypto/crypto orders (without going through EUR)
+
+In France, exchanges between crypto-assets (stablecoins included) are not
+taxable; only sales to EUR are. `bot/routing.py` turns every rebalance into
+the cheapest orders:
+
+- a coin that shrinks pays directly for one that grows: ETH -> SOL is one
+  swap instead of "sell to EUR, buy back";
+- direct pair when Kraken has one (ETH/BTC, SOL/BTC...), otherwise through
+  an intermediary (`routing.hubs`, e.g. XRP -> BTC -> TRX); EUR only as a last
+  resort; legs sharing a pair are merged;
+- out of the market, the bot holds `routing.cash`: `EUR` (each exit is a
+  taxable sale) or `USDC` (never touches EUR; the EUR/USD rate moves its value).
+
+```bash
+python -m scripts.check_pairs                      # which pairs exist on Kraken
+python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv>
+```
+
+Results 2019-01 -> 2026-05, BTC/ETH/XRP/TRX (no SOL history in the free
+data), 0.40% fee + 0.10% slippage (0.20% on crypto/crypto pairs), flat tax
+30% each year on sales to EUR, everything sold to EUR at the end:
+
+| Cash / orders | Before tax | Net after tax | Max DD | Orders/yr |
+|---|---|---|---|---|
+| EUR, everything via EUR (before) | +951% | +574% | -36% | 28 |
+| EUR + direct swaps | +958% | +585% | -36% | 29 |
+| USDC + swaps (EUR/USD neutralised) | +920% | +644% | -36% | 33 |
+| USDC + swaps (real EUR/USD) | +931% | +652% | -37% | 33 |
+| BTC as cash (always in crypto) | +1738% | +1216% | -76% | 24 |
+| Hold BTC | +1990% | +1393% | -74% | 0 |
+
+Same strategy before tax: routing through an intermediary costs two orders,
+exactly like going through EUR, so it costs nothing extra; direct pairs save
+a little. The gain is the tax: with USDC it is paid once at the end instead
+of every year, so the whole capital keeps compounding (2018-2026 BTC/ETH/XRP:
++413% net vs +347%).
 
 ## Running the paper bot
 
