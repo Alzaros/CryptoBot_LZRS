@@ -61,9 +61,30 @@ risk:
   emergency_cooldown_hours: 72
 
 costs:
-  fee_rate: 0.004       # 0.40% per order (Kraken Pro maker fee, tier 1; taker = 0.80%)
+  fee_rate: 0.004       # 0.40% per order (Kraken Pro maker fee, tier 1; taker = 0.80%).
+                        # 0.30% from $2.5K of 30-day volume, 0.22% from $10K (kraken.com/pro/fees).
   slippage: 0.001       # 0.10% expected price slippage per order
   direct_pairs: []
+  # Measured on 2026-12-02 (python -m scripts.measure_spreads, 100 EUR order):
+  # spreads are almost zero, TRX/ETH is the least liquid.
+  pair_slippage:
+    "BTC/EUR": 0.0001
+    "BTC/USDC": 0.0001
+    "ETH/BTC": 0.0001
+    "ETH/EUR": 0.0001
+    "ETH/USDC": 0.0001
+    "SOL/BTC": 0.0001
+    "SOL/ETH": 0.0001
+    "SOL/EUR": 0.0001
+    "SOL/USDC": 0.0002
+    "TRX/BTC": 0.0003
+    "TRX/ETH": 0.0008
+    "TRX/EUR": 0.0001
+    "USDC/EUR": 0.0001
+    "XRP/BTC": 0.0002
+    "XRP/ETH": 0.0001
+    "XRP/EUR": 0.0001
+    "XRP/USDC": 0.0002
   limit_order_wait_s: 600   # live: limit orders for up to 10 min, then market
   limit_reprice_s: 120      # re-post at the best price every 2 min
 

@@ -6,7 +6,11 @@ order book a few times and reports:
   - the half spread (gap between the mid price and the best bid / ask): what a
     market order pays on top of the fee;
   - the price impact of an order of --size EUR (walking the book);
-  - Kraken's maker / taker fee for the pair.
+  - YOUR maker / taker fee for the pair, read from your account when
+    KRAKEN_API_KEY / KRAKEN_API_SECRET are in .env (TradeVolume, needs the
+    "Query funds" permission). Without a key, "-" is shown: the public data
+    only has ccxt's built-in defaults (0.16% / 0.26%), which are NOT the
+    current Kraken Pro rates (tier 1 is 0.40% / 0.80%, kraken.com/pro/fees).
 Then prints a `pair_slippage:` block to paste under `costs:` in config.yaml,
 so bot/routing.py picks routes with the real cost of each pair.
 
@@ -15,6 +19,7 @@ so bot/routing.py picks routes with the real cost of each pair.
 """
 
 import argparse
+import os
 import time
 
 import ccxt
@@ -42,11 +47,23 @@ def main() -> None:
     p.add_argument("--samples", type=int, default=5, help="order book reads per pair")
     args = p.parse_args()
     cfg = load_config(args.config)
-    ex = ccxt.kraken({"enableRateLimit": True})
+    from bot.live import load_env
+
+    load_env()
+    key, secret = os.getenv("KRAKEN_API_KEY"), os.getenv("KRAKEN_API_SECRET")
+    ex = ccxt.kraken({"enableRateLimit": True, **({"apiKey": key, "secret": secret} if key and secret else {})})
     markets = ex.load_markets()
+    fees = {}
     assets = {*cfg.coins, cfg.routing.cash, *cfg.routing.hubs, "EUR"}
     pairs = sorted(s for s, m in markets.items() if m.get("spot", True) and m["base"] in assets
                    and m["quote"] in assets and m.get("active", True) is not False)
+    if key and secret:
+        for sym in pairs:
+            try:
+                fees[sym] = ex.fetch_trading_fee(sym)
+            except Exception as e:  # noqa: BLE001 - e.g. the key lacks "Query funds"
+                print(f"Could not read your fees from Kraken ({type(e).__name__}): {e}")
+                break
     eur = {a: ex.fetch_ticker(f"{a}/EUR")["last"] for a in assets if a != "EUR"} | {"EUR": 1.0}
 
     print(f"{'Pair':<11}{'half spread':>12}{'impact':>9}{'maker':>8}{'taker':>8}")
@@ -66,9 +83,14 @@ def main() -> None:
             time.sleep(1)
         half = sorted(spreads)[len(spreads) // 2]
         impact = sorted(impacts)[len(impacts) // 2] if impacts else float("nan")
-        m = markets[sym]
-        print(f"{sym:<11}{half:>12.3%}{impact:>9.3%}{(m.get('maker') or 0):>8.2%}{(m.get('taker') or 0):>8.2%}")
+        f = fees.get(sym) or {}
+        mk = f"{f['maker']:.2%}" if f.get("maker") is not None else "-"
+        tk = f"{f['taker']:.2%}" if f.get("taker") is not None else "-"
+        print(f"{sym:<11}{half:>12.3%}{impact:>9.3%}{mk:>8}{tk:>8}")
         measured[sym] = impact if impact == impact else half
+    makers = sorted({f["maker"] for f in fees.values() if f.get("maker") is not None and f.get("symbol") in measured})
+    if makers:
+        print(f"\n# Your maker fee: {', '.join(f'{m:.2%}' for m in makers)} -> set costs.fee_rate to {max(makers)}")
     print("\n# Paste under `costs:` in config.yaml (median price impact of a "
           f"{args.size:.0f} EUR market order, measured {time.strftime('%Y-%m-%d')}):")
     print("  pair_slippage:")
