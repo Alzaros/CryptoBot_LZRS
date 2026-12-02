@@ -172,21 +172,28 @@ the cheapest orders:
 
 ```bash
 python -m scripts.check_pairs                      # which pairs exist on Kraken
-python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv>
+python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv> <cpi.csv>
 ```
 
 Results 2019-01 -> 2026-05, BTC/ETH/XRP/TRX (no SOL history in the free
 data), 0.40% fee + 0.10% slippage (0.20% on crypto/crypto pairs), flat tax
 30% each year on sales to EUR, everything sold to EUR at the end:
 
-| Cash / orders | Before tax | Net after tax | Max DD | Orders/yr |
-|---|---|---|---|---|
-| EUR, everything via EUR (before) | +951% | +574% | -36% | 28 |
-| EUR + direct swaps | +958% | +585% | -36% | 29 |
-| USDC + swaps (EUR/USD neutralised) | +920% | +644% | -36% | 33 |
-| USDC + swaps (real EUR/USD) | +931% | +652% | -37% | 33 |
-| BTC as cash (always in crypto) | +1738% | +1216% | -76% | 24 |
-| Hold BTC | +1990% | +1393% | -74% | 0 |
+| Cash / orders | Before tax | Net after tax | Net, real (after inflation) | Max DD | Orders/yr |
+|---|---|---|---|---|---|
+| EUR, everything via EUR (before) | +951% | +574% | +473% (+27%/yr) | -36% | 28 |
+| EUR + direct swaps | +958% | +585% | +482% (+27%/yr) | -36% | 29 |
+| USDC + swaps (EUR/USD neutralised) | +920% | +644% | +532% (+29%/yr) | -36% | 33 |
+| USDC + swaps (real EUR/USD) | +931% | +652% | +539% (+29%/yr) | -37% | 33 |
+| BTC as cash (always in crypto) | +1738% | +1216% | +1018% (+39%/yr) | -76% | 24 |
+| Hold BTC | +1990% | +1393% | +1168% (+41%/yr) | -74% | 0 |
+| Hold EUR (cash) | 0% | 0% | -15% (-2%/yr) | 0% | 0 |
+
+"Real" = deflated by French consumer price inflation (World Bank yearly
+rates, github.com/datasets/cpi): +18% over the period. Inflation lowers
+every option by the same factor, so the ranking does not change; it only
+shows what idle euros lose. On 2018-2026 BTC/ETH/XRP: EUR +272% real, USDC
++328% real (EUR/USD neutralised), hold EUR -17%.
 
 Same strategy before tax: routing through an intermediary costs two orders,
 exactly like going through EUR, so it costs nothing extra; direct pairs save

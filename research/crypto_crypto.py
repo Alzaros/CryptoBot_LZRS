@@ -7,6 +7,10 @@ ECB/FRED rate from github.com/datasets/exchange-rates). Every order pays the
 0.40% maker fee + 0.10% slippage (0.20% on crypto/crypto pairs, less liquid).
 Orders go through bot/routing.py, the same code as the bot.
 
+Inflation: results are also shown in real terms (today's euros), deflated by
+French consumer price inflation (World Bank, github.com/datasets/cpi; years
+without data reuse the last known rate). "Hold EUR" = cash kept in euros.
+
 Variants:
   A  EUR         the old bot: everything goes through EUR (sell, then buy).
   B  EUR+swaps   cash in EUR, but a coin that shrinks pays directly for one
@@ -23,7 +27,7 @@ acquisition price x sale price / global portfolio value). Paid every year end
 everything is sold to EUR and taxed: "net" is what is really left.
 The 305 EUR/year sales exemption is ignored.
 
-    python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv>
+    python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv> <cpi.csv>
 """
 import sys
 from pathlib import Path
@@ -169,8 +173,28 @@ def hold_btc(prices, start):
                 taxed_sales_yr=0.0)
 
 
+def price_level(cpi_file: Path, start, end, country: str = "FRA") -> float:
+    """How much prices rose between two dates (1.20 = +20%), from yearly
+    inflation rates; a year without data reuses the last known rate."""
+    d = pd.read_csv(cpi_file)
+    rates = d[d["Country Code"] == country].set_index("Year")["CPI"] / 100
+    level, t = 1.0, pd.Timestamp(start)
+    end = pd.Timestamp(end)
+    while t < end:
+        nxt = min(pd.Timestamp(year=t.year + 1, month=1, day=1, tz=t.tz), end)
+        r = rates.get(t.year, rates.iloc[-1])
+        level *= (1 + r) ** ((nxt - t).days / 365.25)
+        t = nxt
+    return level
+
+
+def add_real(row: dict, level: float, yrs: float) -> dict:
+    real = (1 + row["net"]) / level
+    return row | dict(real_net=real - 1, real_net_yr=real ** (1 / yrs) - 1)
+
+
 def main():
-    src, fx = Path(sys.argv[1]), Path(sys.argv[2])
+    src, fx, cpi = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
     cfg = load_config("config.yaml")
     cfg.strategy_type = "ensemble"
     pd.set_option("display.width", 200)
@@ -196,8 +220,15 @@ def main():
                 taxed["max_dd"] = gross["max_dd"]  # paying the tax is not a market drawdown
                 rows[label] = dict(gross=gross["net"], gross_yr=gross["net_yr"]) | taxed
         rows["Hold BTC"] = hold_btc(prices, start)
+        rows["Hold EUR (cash)"] = dict(gross=0.0, gross_yr=0.0, net=0.0, net_yr=0.0, max_dd=0.0, orders_yr=0,
+                                       fees=0.0, taxes_paid=0.0, taxed_sales_yr=0.0)
+        end = prices.index[-1]
+        level = price_level(cpi, pd.Timestamp(start, tz="UTC"), end)
+        yrs = (end - pd.Timestamp(start, tz="UTC")).days / 365.25
+        rows = {k: add_real(v, level, yrs) for k, v in rows.items()}
         df = pd.DataFrame(rows).T
-        print(f"\n{'/'.join(coins)} : {start} -> {prices.index[-1].date()} (tax {TAX:.0%}, capital {CAPITAL:.0f} EUR)")
+        print(f"\n{'/'.join(coins)} : {start} -> {end.date()} (tax {TAX:.0%}, capital {CAPITAL:.0f} EUR, "
+              f"French inflation {level - 1:+.0%})")
         print(df.to_string(formatters={k: "{:+.0%}".format for k in df.columns if k != "orders_yr"}
                            | {"orders_yr": "{:.0f}".format}))
         df.to_csv(f"research/crypto_crypto_{len(coins)}coins.csv")
