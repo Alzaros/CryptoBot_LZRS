@@ -25,7 +25,8 @@ from bot.config import load_config
 def walk(levels, qty):
     """Average price to fill qty through the book levels [(price, amount), ...]."""
     left, cost = qty, 0.0
-    for price, amount in levels:
+    for level in levels:  # Kraken levels are [price, amount, timestamp]
+        price, amount = level[0], level[1]
         take = min(left, amount)
         cost += take * price
         left -= take
