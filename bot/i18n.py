@@ -35,16 +35,18 @@ FR = {
         "🚨 {reason}.\nVente en {cash} immédiate ; les autres cryptos sont gardées.",
     "⚠️ KrakenBot error: {error}. The bot keeps running; see logs/bot.log":
         "⚠️ Erreur KrakenBot : {error}. Le bot continue ; voir logs/bot.log",
-    "🤖 KrakenBot started [PAPER], strategy '{strategy}' on {coins}\n":
-        "🤖 KrakenBot démarré [SIMULÉ], stratégie '{strategy}' sur {coins}\n",
+    "🤖 KrakenBot started [{mode}], strategy '{strategy}' on {coins}\n":
+        "🤖 KrakenBot démarré [{mode}], stratégie '{strategy}' sur {coins}\n",
+    "PAPER": "SIMULÉ",
+    "LIVE": "RÉEL",
     # Preflight (scripts/preflight.py)
     "✅ KrakenBot preflight: Telegram works. No order was placed.":
         "✅ Vérification KrakenBot : Telegram fonctionne. Aucun ordre n'a été passé.",
     # Orders
-    "[PAPER] {reason}\n": "[SIMULÉ] {reason}\n",
+    "[{mode}] {reason}\n": "[{mode}] {reason}\n",
     "\nPortfolio: {value:.2f} EUR": "\nPortefeuille : {value:.2f} EUR",
     "No orders yet.": "Aucun ordre pour l'instant.",
-    "🧾 Last {n} orders [PAPER]": "🧾 {n} derniers ordres [SIMULÉ]",
+    "🧾 Last {n} orders [{mode}]": "🧾 {n} derniers ordres [{mode}]",
     "buy": "achat",
     "sell": "vente",
     # Chart
@@ -53,7 +55,7 @@ FR = {
         "📈 Pas encore assez d'historique pour un graphique (un point toutes les 30 minutes).",
     # Weekly report
     "📅 Weekly report: not enough history yet.": "📅 Bilan de la semaine : pas encore assez d'historique.",
-    "📅 Weekly report [PAPER] - {value:.2f} EUR": "📅 Bilan de la semaine [SIMULÉ] - {value:.2f} EUR",
+    "📅 Weekly report [{mode}] - {value:.2f} EUR": "📅 Bilan de la semaine [{mode}] - {value:.2f} EUR",
     "{label}: bot {bot:+.1%}": "{label} : bot {bot:+.1%}",
     " | hold BTC {btc:+.1%} | gap {gap:+.1%}": " | garder du BTC {btc:+.1%} | écart {gap:+.1%}",
     "Last 7 days": "7 derniers jours",
@@ -62,8 +64,8 @@ FR = {
         "Pire chute jusqu'ici {dd:+.1%} | ordres cette semaine : {n}",
     "Coins over 7 days: ": "Cryptos sur 7 jours : ",
     # Status
-    "📊 KrakenBot [PAPER] - {value:.2f} EUR ({perf:+.1%} since {date})":
-        "📊 KrakenBot [SIMULÉ] - {value:.2f} EUR ({perf:+.1%} depuis le {date})",
+    "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})":
+        "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} depuis le {date})",
     "Peak {peak:.2f} EUR | drawdown {dd:+.1%}": "Plus haut {peak:.2f} EUR | chute {dd:+.1%}",
     "⏸️ PAUSED ({reason})": "⏸️ EN PAUSE ({reason})",
     "{coin} until {until} UTC": "{coin} jusqu'au {until} UTC",

@@ -1,8 +1,12 @@
 """
-REAL order execution on Kraken (prepared, NOT enabled).
+REAL order execution on Kraken. Used by bot/live.py only with MODE=live in
+.env (the default is MODE=paper, simulated orders).
 
-bot/live.py refuses to start in live mode for now: this class only exists so
-it can be reviewed and tested before any real money is involved.
+The bot manages the WHOLE account: every asset with a EUR price (EUR, the
+basket coins, USDC...). Balances are read from Kraken; the bookkeeping that
+Kraken does not keep (peak value for the drawdown guard, start value, last
+trade time, order history) is saved in state/live/live_portfolio.json, with
+the same layout as the paper portfolio so the rest of the bot works unchanged.
 
 Order logic, per order:
   1. Round the quantity to Kraken's precision and skip orders below Kraken's
@@ -20,13 +24,16 @@ one that grows (ETH/BTC...), or through BTC / USDC when there is no direct
 pair. Legs out of an intermediary run after the legs that fill it.
 """
 
+import json
 import logging
 import time
+from dataclasses import asdict
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from bot.broker import Fill, default_pairs, plan_rebalance
+from bot.broker import Fill, PaperPortfolio, default_pairs, plan_rebalance
 from bot.config import Config
 from bot.routing import default_leg_cost
 
@@ -34,7 +41,10 @@ log = logging.getLogger("krakenbot")
 
 
 class KrakenBroker:
-    def __init__(self, cfg: Config, exchange, sleep=time.sleep, poll_s: float = 10):
+    live = True
+
+    def __init__(self, cfg: Config, exchange, path: str | Path | None = None, sleep=time.sleep,
+                 poll_s: float = 10, balance_ttl_s: float = 60):
         self.cfg = cfg
         self.ex = exchange  # an authenticated ccxt.kraken instance
         self.sleep = sleep
@@ -45,6 +55,40 @@ class KrakenBroker:
         self.leg_cost = default_leg_cost(cfg.costs.fee_rate, cfg.costs.slippage, cfg.costs.direct_slippage,
                                          per_pair=cfg.costs.pair_slippage)
         self.min_order_eur = 5.0
+        self.path = Path(path) if path else None
+        self.balance_ttl_s = balance_ttl_s
+        self._balances: dict[str, float] | None = None
+        self._balances_at = 0.0
+        if self.path and self.path.exists():
+            self.p = PaperPortfolio(**json.loads(self.path.read_text()))
+        else:  # values set at the first valuation, with real prices
+            self.p = PaperPortfolio(cash=0.0, qty={}, peak=0.0, start_value=0.0,
+                                    started_at=pd.Timestamp.now(tz="UTC").isoformat())
+
+    def save(self) -> None:
+        if not self.path:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(asdict(self.p), indent=2))
+        tmp.replace(self.path)  # atomic write
+
+    def refresh(self, force: bool = False) -> dict[str, float]:
+        """Kraken balances, cached for balance_ttl_s (several reads per cycle)."""
+        if force or self._balances is None or time.monotonic() - self._balances_at > self.balance_ttl_s:
+            self._balances = self.balances()
+            self._balances_at = time.monotonic()
+            self.p.cash = self._balances.get("EUR", 0.0)
+            self.p.qty = {a: q for a, q in self._balances.items() if a != "EUR" and q}
+        return self._balances
+
+    def balance(self, asset: str) -> float:
+        return self.refresh().get(asset, 0.0)
+
+    def hours_since_trade(self, now: pd.Timestamp) -> float:
+        if not self.p.last_trade_time:
+            return float("inf")
+        return (now - pd.Timestamp(self.p.last_trade_time)).total_seconds() / 3600
 
     def symbol(self, coin: str) -> str:
         return f"{coin}/{self.cfg.quote}"
@@ -56,12 +100,16 @@ class KrakenBroker:
 
     def _held(self, prices: dict[str, float], b: dict[str, float] | None = None) -> dict[str, float]:
         """EUR value of every asset held that has a price (EUR, coins, USDC...)."""
-        b = self.balances() if b is None else b
+        b = self.refresh() if b is None else b
         prices = {**prices, "EUR": 1.0}
         return {a: q * prices[a] for a, q in b.items() if q and a in prices}
 
     def value(self, prices: dict[str, float]) -> float:
-        return sum(self._held(prices).values())
+        v = sum(self._held(prices).values())
+        if not self.p.start_value and v > 0:  # first valuation of this account
+            self.p.start_value = self.p.peak = v
+            self.save()
+        return v
 
     def weights(self, prices: dict[str, float]) -> np.ndarray:
         held = self._held(prices)
@@ -74,24 +122,30 @@ class KrakenBroker:
         """Orders chosen by bot/routing.py: direct crypto/crypto pairs when they
         exist, otherwise through BTC / USDC; the rest goes to routing.cash."""
         prices = {**prices, "EUR": 1.0}
-        b = self.balances()
+        b = self.refresh(force=True)
         legs = plan_rebalance(self.cfg, target, self._held(prices, b), prices, self.pairs, self.leg_cost,
                               self.min_order_eur)
         last_leg = {leg.src: i for i, leg in enumerate(legs) if leg.stage == 0}
         fills = []
-        for i, leg in enumerate(legs):
-            base, quote = leg.pair
-            have = b.get(leg.src, 0.0)
-            if leg.side == "sell":  # we give the base
-                sell_all = (leg.src in self.cfg.coins and target[self.cfg.coins.index(leg.src)] == 0
-                            and last_leg.get(leg.src) == i)
-                qty = have if sell_all else min(have, leg.value / prices[base])
-            else:  # we give the quote to get the base; keep a margin for fees
-                qty = min(leg.value, have * prices[quote] * 0.995) / prices[base]
-            fill = self._execute(leg.symbol, side=leg.side, qty=qty, reason=reason, now=now, prices=prices)
-            if fill:
-                fills.append(fill)
-                b = self.balances()  # the next leg may spend what this one received
+        try:
+            for i, leg in enumerate(legs):
+                base, quote = leg.pair
+                have = b.get(leg.src, 0.0)
+                if leg.side == "sell":  # we give the base
+                    sell_all = (leg.src in self.cfg.coins and target[self.cfg.coins.index(leg.src)] == 0
+                                and last_leg.get(leg.src) == i)
+                    qty = have if sell_all else min(have, leg.value / prices[base])
+                else:  # we give the quote to get the base; keep a margin for fees
+                    qty = min(leg.value, have * prices[quote] * 0.995) / prices[base]
+                fill = self._execute(leg.symbol, side=leg.side, qty=qty, reason=reason, now=now, prices=prices)
+                if fill:
+                    fills.append(fill)
+                    b = self.refresh(force=True)  # the next leg may spend what this one received
+        finally:  # keep the record of the orders done, even if a later one fails
+            if fills:
+                self.p.fills = (self.p.fills + [asdict(f) for f in fills])[-500:]
+                self.p.last_trade_time = now.isoformat()
+            self.save()
         return fills
 
     def _execute(self, sym: str, side: str, qty: float, reason: str, now: pd.Timestamp,

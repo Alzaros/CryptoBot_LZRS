@@ -340,14 +340,31 @@ dead), it sends a Telegram alert, then a "back to normal" message, when:
 - the bot missed its strategy decision (none for `decision_every_hours` + 2 h),
   unless it is paused.
 
-## Preparing live trading (not enabled)
+## Live trading (off by default)
 
-- `bot/kraken_broker.py`: post-only limit orders (maker fee) with a market
-  fallback after `costs.limit_order_wait_s`, Kraken precision and minimum sizes.
+The bot runs in paper mode (simulated orders) unless `.env` says `MODE=live`.
+Switching to real orders is only that line, then a restart:
+
+```bash
+python -m scripts.preflight          # first: keys, permissions, Telegram, dry run
+# in .env: MODE=live
+sudo systemctl restart krakenbot     # Telegram then says [LIVE] / [RÉEL]
+```
+
+Back to paper: `MODE=paper` and restart.
+
+- `bot/kraken_broker.py`: post-only limit orders at the best price (maker
+  fee), re-posted every `costs.limit_reprice_s`, market order for what is
+  left after `costs.limit_order_wait_s`; Kraken precision and minimum sizes.
+- Live state is kept apart in `state/live/` (peak for the drawdown guard,
+  start value, orders, equity history, pause file), so the paper history never
+  mixes with the real account. `python -m bot.live status|pause|resume` and
+  the watchdog follow `MODE`.
+- The bot manages the whole Kraken account (see below). Assets with no EUR
+  price (staked `ETH.F`, dust) are left out of its value and never traded.
 - `ensemble.btc_filter` (off): altcoins only when BTC's own trend is up.
   Compare before enabling:
   `python -m scripts.run_backtest --no-guard --yearly` vs the same with `--btc-filter`.
-- `bot.live` refuses `MODE=live` until paper trading has been validated.
 
 ### Pre-production check (no real order)
 

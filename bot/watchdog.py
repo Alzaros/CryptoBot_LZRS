@@ -83,11 +83,14 @@ def check_decision(state_dir: Path, notifier: Notifier, every_hours: float = 24,
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--config", default="config.yaml")
-    p.add_argument("--state-dir", default="state")
+    p.add_argument("--state-dir", default=None, help="default: state/ (MODE=paper) or state/live/ (MODE=live)")
     p.add_argument("--max-age", type=float, default=75, help="minutes without a cycle before alerting")
     args = p.parse_args()
     load_env()
     from bot.config import load_config
+    from bot.live import get_mode, state_dir_for
+
+    args.state_dir = args.state_dir or str(state_dir_for(get_mode()))
 
     cfg = load_config(args.config)
     LanguageFile(args.state_dir, cfg.language).load()

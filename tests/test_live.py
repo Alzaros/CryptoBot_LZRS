@@ -316,3 +316,38 @@ def test_decision_bar_not_missed_when_two_bars_arrive_at_once(tmp_path):
     assert fills and all(f.side == "buy" for f in fills)
     assert "Last decision" in bot.status_text() and "Next decision" in bot.status_text()
     assert (tmp_path / "last_decision").exists()  # read by the watchdog
+
+
+def test_unpriced_dust_is_ignored_not_fatal(tmp_path):
+    closes = make_prices(np.linspace(100, 200, 400))
+    bot = make_bot(tmp_path, closes)
+    bot.warmup()
+    bot.broker.p.qty["ETH.F"] = 0.1  # staked balance, no EUR price on Kraken
+
+    def price(a):
+        raise ValueError(a)
+
+    bot.market.price = price
+    bot.prices = {"BTC": 200.0, "ETH": 10.0}
+    bot._update_extra_prices()  # must not raise
+    assert "ETH.F" in bot._unpriced
+
+
+def test_bot_runs_on_the_real_broker(tmp_path):
+    from bot.kraken_broker import KrakenBroker
+    from tests.test_kraken_broker import FakeExchange
+
+    closes = make_prices(np.linspace(100, 200, 400))
+    cfg = Config(coins=COINS, strategy_type="ensemble",
+                 ensemble={"horizons_days": [1, 2], "decision_every_hours": 0.5, "rebalance_threshold": 0.1},
+                 costs={"limit_order_wait_s": 1})
+    ex = FakeExchange(limit_fills=True)
+    broker = KrakenBroker(cfg, ex, tmp_path / "live.json", sleep=lambda s: None, poll_s=0, balance_ttl_s=0)
+    bot = Bot(cfg, FakeMarket(closes), broker, Notifier(token="", chat_id=""), state_dir=tmp_path)
+    bot.warmup()
+    for _ in range(3):
+        bot.market.advance()
+        bot.step()
+    assert ex.created and all(c[3] == {"postOnly": True} for c in ex.created)  # maker orders only
+    assert "[LIVE]" in bot.status_text()
+    assert broker.p.peak > 0 and (tmp_path / "live.json").exists()
