@@ -37,6 +37,9 @@ FR = {
         "⚠️ Erreur KrakenBot : {error}. Le bot continue ; voir logs/bot.log",
     "🤖 KrakenBot started [PAPER], strategy '{strategy}' on {coins}\n":
         "🤖 KrakenBot démarré [SIMULÉ], stratégie '{strategy}' sur {coins}\n",
+    # Preflight (scripts/preflight.py)
+    "✅ KrakenBot preflight: Telegram works. No order was placed.":
+        "✅ Vérification KrakenBot : Telegram fonctionne. Aucun ordre n'a été passé.",
     # Orders
     "[PAPER] {reason}\n": "[SIMULÉ] {reason}\n",
     "\nPortfolio: {value:.2f} EUR": "\nPortefeuille : {value:.2f} EUR",
