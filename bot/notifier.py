@@ -13,6 +13,8 @@ import os
 import urllib.error
 import time
 import urllib.request
+
+from bot.i18n import t
 import uuid
 
 log = logging.getLogger("krakenbot")
@@ -108,42 +110,52 @@ class TelegramCommands:
             return json.loads(resp.read())
 
     # Main menu: rows of (label, callback data). "ask:" actions need a confirmation.
+    # Labels are English templates, translated by t() when sent.
     MENU = [
         [("📊 Status", "do:/status"), ("📈 Chart", "do:/chart")],
         [("🧾 Orders", "do:/orders"), ("📅 Report", "do:/report")],
-        [("⏸️ Pause", "ask:/pause"), ("💶 Pause + sell to EUR", "ask:/pause_eur")],
-        [("▶️ Resume", "ask:/resume")],
+        [("⏸️ Pause", "ask:/pause"), ("💶 Pause + sell to cash", "ask:/pause_eur")],
+        [("▶️ Resume", "ask:/resume"), ("🌐 Language", "do:/lang")],
     ]
     CONFIRM_TEXT = {
         "/pause": "Pause trading and keep the positions?",
-        "/pause_eur": "Pause trading AND sell everything to EUR?",
+        "/pause_eur": "Pause trading AND sell everything to cash?",
         "/resume": "Resume trading?",
     }
+    LANG_MENU = [[("🇬🇧 English", "do:/lang_en"), ("🇫🇷 Français", "do:/lang_fr")]]
     # Shown in Telegram's "Menu" button next to the text field.
     COMMANDS = [("menu", "Show the button menu"), ("status", "Portfolio and positions"),
                 ("chart", "Portfolio curve vs BTC and the basket"), ("orders", "Last 10 orders"),
                 ("report", "Performance vs holding BTC"), ("pause", "Stop trading, keep positions"),
-                ("pause_eur", "Stop trading and sell to EUR"), ("resume", "Trade again"), ("help", "Help")]
+                ("pause_eur", "Stop trading and sell to cash"), ("resume", "Trade again"),
+                ("lang", "English / français"), ("help", "Help")]
+
+    @staticmethod
+    def _buttons(rows):
+        return [[(t(label), data) for label, data in row] for row in rows]
 
     def register_commands(self) -> None:
-        """Fill Telegram's command menu (the "Menu" button)."""
+        """Fill Telegram's command menu (the "Menu" button), in the current language."""
         try:
-            self._call("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in self.COMMANDS]})
+            self._call("setMyCommands", {"commands": [{"command": c, "description": t(d)} for c, d in self.COMMANDS]})
         except Exception as e:  # noqa: BLE001
             log.warning("Could not register Telegram commands (%s)", type(e).__name__)
 
     def _run(self, cmd: str) -> str | None:
         if cmd == "/menu":
-            self.n.send("What do you want to do?", buttons=self.MENU)
+            self.n.send(t("What do you want to do?"), buttons=self._buttons(self.MENU))
             return "menu"
+        if cmd == "/lang":
+            self.n.send(t("Language?"), buttons=self.LANG_MENU)
+            return "lang"
         handler = self.handlers.get(cmd) or self.handlers.get("/help")
         try:
             reply = handler()
         except Exception as e:  # noqa: BLE001
             log.exception("Telegram command %s failed", cmd)
-            reply = f"⚠️ {cmd} failed ({type(e).__name__})"
+            reply = t("⚠️ {cmd} failed ({error})", cmd=cmd, error=type(e).__name__)
         if reply:  # a handler may send its own message (e.g. an image) and return None
-            self.n.send(reply, buttons=[[("☰ Menu", "do:/menu")]])
+            self.n.send(reply, buttons=[[(t("☰ Menu"), "do:/menu")]])
         return reply
 
     def handle_update(self, update: dict) -> str | None:
@@ -158,7 +170,8 @@ class TelegramCommands:
                 return None
             kind, _, cmd = (cb.get("data") or "").partition(":")
             if kind == "ask" and cmd in self.CONFIRM_TEXT:
-                self.n.send(self.CONFIRM_TEXT[cmd], buttons=[[("✅ Confirm", f"do:{cmd}"), ("❌ Cancel", "do:/menu")]])
+                self.n.send(t(self.CONFIRM_TEXT[cmd]),
+                            buttons=[[(t("✅ Confirm"), f"do:{cmd}"), (t("❌ Cancel"), "do:/menu")]])
                 return "confirm"
             if kind == "do":
                 return self._run(cmd)

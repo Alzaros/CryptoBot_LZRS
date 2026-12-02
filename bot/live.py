@@ -39,6 +39,7 @@ from bot.broker import PaperBroker
 from bot.config import Config, load_config
 from bot.emergency import EmergencyExit
 from bot.ensemble import needs_rebalance
+from bot.i18n import LanguageFile, t
 from bot.notifier import Notifier
 
 log = logging.getLogger("krakenbot")
@@ -94,20 +95,21 @@ class StrategyAdapter:
 # Control file (pause / resume)
 # ----------------------------------------------------------------------
 class Control:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, cash: str = "EUR"):
         self.path = path
+        self.cash = cash
 
     def pause(self, to_eur: bool, reason: str = "manual") -> str:
         self.write(paused=True, to_eur=to_eur, reason=reason)
         if to_eur:
-            return "⏸️ Paused. Positions will be sold to cash (EUR or USDC, see routing.cash) at the next cycle (max 30 min)."
-        return "⏸️ Paused. Positions are kept. Resume with /resume."
+            return t("⏸️ Paused. Positions will be sold to {cash} at the next cycle (max 30 min).", cash=self.cash)
+        return t("⏸️ Paused. Positions are kept. Resume with /resume.")
 
     def resume(self) -> str:
         was = self.read()
         # After a drawdown-guard pause, restart the peak from the current value.
         self.write(paused=False, reset_peak=bool(was.get("reason") == "drawdown guard"))
-        return "▶️ Resumed: trading restarts at the next cycle."
+        return t("▶️ Resumed: trading restarts at the next cycle.")
 
     def read(self) -> dict:
         if self.path.exists():
@@ -171,7 +173,7 @@ def _fill_text(f: dict) -> str:
     """'sell 0.5 ETH @ 0.0312 BTC (1234.56 EUR)' - old fills have no quote: EUR."""
     quote = f.get("quote", "EUR")
     price = f"{f['price']:,.2f}" if quote in ("EUR", "USD", "USDC") else f"{f['price']:.6g}"
-    return f"{f['side']} {f['qty']:.6g} {f['coin']} @ {price} {quote} ({f['value']:.2f} EUR)"
+    return f"{t(f['side'])} {f['qty']:.6g} {f['coin']} @ {price} {quote} ({f['value']:.2f} EUR)"
 
 
 def _align(frames: dict[str, pd.DataFrame], coins: list[str]) -> pd.DataFrame:
@@ -186,7 +188,9 @@ class Bot:
         self.market = market
         self.broker = broker
         self.notify = notifier
-        self.control = Control(Path(state_dir) / "control.json")
+        self.control = Control(Path(state_dir) / "control.json", cfg.routing.cash)
+        self.language = LanguageFile(state_dir, cfg.language)
+        self.language.load()
         self.history = EquityHistory(Path(state_dir) / "equity.csv")
         self.price_history = PriceHistory(Path(state_dir) / "prices.csv")
         self.heartbeat = Path(state_dir) / "heartbeat"
@@ -196,6 +200,7 @@ class Bot:
         self.last_decision: dict | None = None
         self.prices: dict[str, float] = {}
         self._min_amounts: dict[str, float] = {}
+        self.commands = None  # Telegram command loop, started by run_forever
         self._extra_prices: dict[str, float] = {}  # last known EUR price of USDC, hubs...
 
     # --- Startup ----------------------------------------------------------
@@ -290,10 +295,10 @@ class Bot:
         if value < p.peak * (1 - self.cfg.risk.max_drawdown):
             fills = self._trade(np.zeros(len(coins)), f"guard: {value / p.peak - 1:.1%} below peak", now)
             self.control.write(paused=True, to_eur=True, reason="drawdown guard")
-            self.notify.send(
-                f"🛑 Drawdown guard: portfolio {value:.2f} EUR, {value / p.peak - 1:.1%} below its peak.\n"
-                f"Everything sold to {self.cfg.routing.cash}, bot paused. Resume with /resume (Telegram) or: python -m bot.live resume"
-            )
+            self.notify.send(t(
+                "🛑 Drawdown guard: portfolio {value:.2f} EUR, {drop:.1%} below its peak.\n"
+                "Everything sold to {cash}, bot paused. Resume with /resume (Telegram) or: python -m bot.live resume",
+                value=value, drop=value / p.peak - 1, cash=self.cfg.routing.cash))
             return fills
 
         # Per-coin emergency exit (checked every cycle).
@@ -304,8 +309,8 @@ class Bot:
             target = current.copy()
             target[hit] = 0.0
             reason = self.emergency.reason(hit)
-            self.notify.send(f"🚨 {reason[0].upper() + reason[1:]}.\n"
-                             f"Selling to {self.cfg.routing.cash} now; the other coins are kept.")
+            self.notify.send(t("🚨 {reason}.\nSelling to {cash} now; the other coins are kept.",
+                               reason=reason[0].upper() + reason[1:], cash=self.cfg.routing.cash))
             fills = self._trade(target, reason, now)
             self.broker.save()
             return fills
@@ -345,14 +350,14 @@ class Bot:
             if bar_close.dayofweek == 0:  # Monday 00:00 UTC
                 self.notify.send(self.weekly_report(bar_close))
                 try:
-                    self.send_chart("Weekly chart")
+                    self.send_chart(t("Weekly chart"))
                 except Exception:  # noqa: BLE001 - the chart is a bonus, never block the bot
                     log.exception("Weekly chart failed")
 
     def send_chart(self, caption: str = "") -> str | None:
         h = self.history.load()
         if len(h) < 2:
-            return "📈 Not enough history yet for a chart (one point every 30 minutes)."
+            return t("📈 Not enough history yet for a chart (one point every 30 minutes).")
         from bot.charts import equity_chart_png
 
         prices = self.price_history.load()
@@ -363,8 +368,8 @@ class Bot:
     def orders_text(self, n: int = 10) -> str:
         fills = self.broker.p.fills[-n:][::-1]
         if not fills:
-            return "No orders yet."
-        lines = [f"🧾 Last {len(fills)} orders [PAPER]"]
+            return t("No orders yet.")
+        lines = [t("🧾 Last {n} orders [PAPER]", n=len(fills))]
         for f in fills:
             icon = "🟢" if f["side"] == "buy" else "🔴"
             lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {_fill_text(f)}")
@@ -374,26 +379,26 @@ class Bot:
         """Performance over the last 7 days and since start, vs holding BTC."""
         h = self.history.load()
         if len(h) < 2:
-            return "📅 Weekly report: not enough history yet."
+            return t("📅 Weekly report: not enough history yet.")
         last = h.iloc[-1]
         week = h[h.index <= at - pd.Timedelta(days=7)]
         ref = week.iloc[-1] if len(week) else h.iloc[0]
         first = h.iloc[0]
-        lines = [f"📅 Weekly report [PAPER] - {last['value']:.2f} EUR"]
+        lines = [t("📅 Weekly report [PAPER] - {value:.2f} EUR", value=last["value"])]
 
         def line(label, a, b):
             bot_ret = b["value"] / a["value"] - 1
-            txt = f"{label}: bot {bot_ret:+.1%}"
+            txt = t("{label}: bot {bot:+.1%}", label=label, bot=bot_ret)
             if pd.notna(a.get("btc")) and pd.notna(b.get("btc")):
                 btc_ret = b["btc"] / a["btc"] - 1
-                txt += f" | hold BTC {btc_ret:+.1%} | gap {bot_ret - btc_ret:+.1%}"
+                txt += t(" | hold BTC {btc:+.1%} | gap {gap:+.1%}", btc=btc_ret, gap=bot_ret - btc_ret)
             return txt
 
-        lines.append(line("Last 7 days", ref, last))
-        lines.append(line(f"Since {h.index[0]:%Y-%m-%d}", first, last))
+        lines.append(line(t("Last 7 days"), ref, last))
+        lines.append(line(t("Since {date}", date=f"{h.index[0]:%Y-%m-%d}"), first, last))
         dd = (h["value"] / h["value"].cummax() - 1).min()
         n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= at - pd.Timedelta(days=7))
-        lines.append(f"Max drawdown so far {dd:+.1%} | orders this week: {n_orders}")
+        lines.append(t("Max drawdown so far {dd:+.1%} | orders this week: {n}", dd=dd, n=n_orders))
         prices = self.price_history.load()
         if len(prices) >= 2:
             past = prices[prices.index <= at - pd.Timedelta(days=7)]
@@ -401,15 +406,15 @@ class Bot:
             moves = [f"{c} {prices[c].iloc[-1] / ref[c] - 1:+.1%}" for c in self.cfg.coins
                      if c in prices and pd.notna(ref[c]) and pd.notna(prices[c].iloc[-1])]
             if moves:
-                lines.append("Coins over 7 days: " + ", ".join(moves))
+                lines.append(t("Coins over 7 days: ") + ", ".join(moves))
         return "\n".join(lines)
 
     def _trade(self, target: np.ndarray, reason: str, now: pd.Timestamp) -> list:
         fills = self.broker.rebalance(target, self.prices, reason, now, self._min_amounts)
         if fills:
             lines = [f"{'🟢' if f.side == 'buy' else '🔴'} {_fill_text(asdict(f))}" for f in fills]
-            self.notify.send(f"[PAPER] {reason}\n" + "\n".join(lines) +
-                             f"\nPortfolio: {self.broker.value(self.prices):.2f} EUR")
+            self.notify.send(t("[PAPER] {reason}\n", reason=reason) + "\n".join(lines) +
+                             t("\nPortfolio: {value:.2f} EUR", value=self.broker.value(self.prices)))
         return fills
 
     # --- Reporting -------------------------------------------------------------
@@ -417,8 +422,9 @@ class Bot:
         p = self.broker.p
         value = self.broker.value(self.prices) if self.prices else p.cash
         perf = value / p.start_value - 1
-        lines = [f"📊 KrakenBot [PAPER] - {value:.2f} EUR ({perf:+.1%} since {p.started_at[:10]})",
-                 f"Peak {p.peak:.2f} EUR | drawdown {value / p.peak - 1:+.1%}",
+        lines = [t("📊 KrakenBot [PAPER] - {value:.2f} EUR ({perf:+.1%} since {date})",
+                   value=value, perf=perf, date=p.started_at[:10]),
+                 t("Peak {peak:.2f} EUR | drawdown {dd:+.1%}", peak=p.peak, dd=value / p.peak - 1),
                  f"EUR: {p.cash:.2f}"]
         others = [a for a, q in p.qty.items() if q and a not in self.cfg.coins]
         for c in self.cfg.coins + others:
@@ -427,26 +433,28 @@ class Bot:
                 lines.append(f"{c}: {q:.6g} ({q * self.prices[c]:.2f} EUR, {q * self.prices[c] / value:.0%})")
         ctl = self.control.read()
         if ctl.get("paused"):
-            lines.append(f"⏸️ PAUSED ({ctl.get('reason', 'manual')})")
+            lines.append(t("⏸️ PAUSED ({reason})", reason=ctl.get("reason", "manual")))
         lines += self._decision_lines()
         if self.emergency.enabled:
             now = pd.Timestamp.now(tz="UTC")
-            blocked = [f"{c} until {u:%d/%m %H:%M} UTC" for c, u in self.emergency.blocked_until.items() if u > now]
-            lines.append("🚨 Blocked: " + ", ".join(blocked) if blocked
-                         else f"Emergency exit on: -{self.cfg.risk.emergency_drop:.0%} in "
-                              f"{self.cfg.risk.emergency_window_hours:.0f} h")
+            blocked = [t("{coin} until {until} UTC", coin=c, until=f"{u:%d/%m %H:%M}")
+                       for c, u in self.emergency.blocked_until.items() if u > now]
+            lines.append(t("🚨 Blocked: ") + ", ".join(blocked) if blocked
+                         else t("Emergency exit on: -{drop:.0%} in {hours:.0f} h", drop=self.cfg.risk.emergency_drop,
+                                hours=self.cfg.risk.emergency_window_hours))
         return "\n".join(lines)
 
     def _decision_lines(self) -> list[str]:
         """Last strategy decision, in plain words, and the next one."""
         if not self.strategy.ready:
-            return ["🧠 Strategy still warming up"]
+            return [t("🧠 Strategy still warming up")]
         out = []
         d = self.last_decision
         if d:
-            wanted = ", ".join(f"{c} {w:.0%}" for c, w in zip(self.cfg.coins, d["target"]) if w > 0.001) or f"all {self.cfg.routing.cash}"
-            verdict = "orders placed" if d["traded"] else "no order (gap below the rebalance threshold)"
-            out.append(f"🧠 Last decision {d['time']:%d/%m %H:%M} UTC: target {wanted} -> {verdict}")
+            wanted = ", ".join(f"{c} {w:.0%}" for c, w in zip(self.cfg.coins, d["target"]) if w > 0.001) or t("all {cash}", cash=self.cfg.routing.cash)
+            verdict = t("orders placed") if d["traded"] else t("no order (gap below the rebalance threshold)")
+            out.append(t("🧠 Last decision {time} UTC: target {target} -> {verdict}",
+                         time=f"{d['time']:%d/%m %H:%M}", target=wanted, verdict=verdict))
             out.append(f"   {d['reason']}")
         every = getattr(self.strategy.s.cfg, self.cfg.strategy_type, None)
         hours = getattr(every, "decision_every_hours", None)
@@ -454,17 +462,18 @@ class Bot:
             period = int(hours * 3600)
             ts = (self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)).timestamp()
             nxt = pd.Timestamp((int(ts) // period + 1) * period, unit="s", tz="UTC")
-            out.append(f"⏭️ Next decision {nxt:%d/%m %H:%M} UTC")
+            out.append(t("⏭️ Next decision {time} UTC", time=f"{nxt:%d/%m %H:%M}"))
         return out
 
     # --- Main loop ---------------------------------------------------------------
     def telegram_handlers(self) -> dict:
         now = lambda: pd.Timestamp.now(tz="UTC")
-        help_text = ("Commands (or use /menu for buttons):\n/status - portfolio and positions\n/chart - portfolio curve vs BTC and the basket, and each coin\n"
-                     "/report - performance over 7 days and since start, vs holding BTC\n"
-                     "/orders - last 10 orders\n"
-                     "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to EUR\n"
-                     "/resume - trade again\n/help - this message")
+        help_text = lambda: t("Commands (or use /menu for buttons):\n/status - portfolio and positions\n"
+                              "/chart - portfolio curve vs BTC and the basket, and each coin\n"
+                              "/report - performance over 7 days and since start, vs holding BTC\n"
+                              "/orders - last 10 orders\n"
+                              "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to cash\n"
+                              "/resume - trade again\n/lang - English / français\n/help - this message")
         return {
             "/status": self.status_text,
             "/positions": self.status_text,
@@ -474,9 +483,18 @@ class Bot:
             "/pause": lambda: self.control.pause(False, "manual (telegram)"),
             "/pause_eur": lambda: self.control.pause(True, "manual (telegram)"),
             "/resume": self.control.resume,
-            "/help": lambda: help_text,
-            "/start": lambda: help_text,
+            "/help": help_text,
+            "/start": help_text,
+            "/lang_en": lambda: self._set_language("en"),
+            "/lang_fr": lambda: self._set_language("fr"),
         }
+
+    def _set_language(self, lang: str) -> str:
+        self.language.save(lang)
+        if self.commands is not None:
+            self.commands.register_commands()  # Telegram's "Menu" list in the new language
+        return t("🇬🇧 Messages in English from now on.") if lang == "en" else \
+            t("🇫🇷 Messages en français à partir de maintenant.")
 
     def run_forever(self) -> None:
         import threading
@@ -484,10 +502,10 @@ class Bot:
         from bot.notifier import TelegramCommands
 
         self.warmup()
-        commands = TelegramCommands(self.notify, self.telegram_handlers())
-        threading.Thread(target=commands.run_forever, daemon=True, name="telegram").start()
-        self.notify.send(f"🤖 KrakenBot started [PAPER], strategy '{self.cfg.strategy_type}' "
-                         f"on {', '.join(self.cfg.coins)}\n" + self.status_text())
+        self.commands = TelegramCommands(self.notify, self.telegram_handlers())
+        threading.Thread(target=self.commands.run_forever, daemon=True, name="telegram").start()
+        self.notify.send(t("🤖 KrakenBot started [PAPER], strategy '{strategy}' on {coins}\n",
+                           strategy=self.cfg.strategy_type, coins=", ".join(self.cfg.coins)) + self.status_text())
         last_error_alert = 0.0
         while True:
             _sleep_until_next_bar(self.cfg.bar_hours)
@@ -496,7 +514,8 @@ class Bot:
             except Exception as e:  # noqa: BLE001 - keep running, alert at most once an hour
                 log.exception("Cycle failed")
                 if time.time() - last_error_alert > 3600:
-                    self.notify.send(f"⚠️ KrakenBot error: {type(e).__name__}. The bot keeps running; see logs/bot.log")
+                    self.notify.send(t("⚠️ KrakenBot error: {error}. The bot keeps running; see logs/bot.log",
+                                       error=type(e).__name__))
                     last_error_alert = time.time()
 
 
@@ -543,7 +562,8 @@ def main() -> None:
 
     load_env()
     cfg = load_config(args.config)
-    control = Control(Path("state") / "control.json")
+    control = Control(Path("state") / "control.json", cfg.routing.cash)
+    LanguageFile("state", cfg.language).load()
 
     if args.command == "pause":
         print(control.pause(args.to_eur))

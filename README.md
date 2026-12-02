@@ -277,6 +277,13 @@ confirmation first.
 | `/pause` | stop trading, keep positions |
 | `/pause_eur` | stop trading and sell everything to EUR |
 | `/resume` | trade again (also after a drawdown-guard pause) |
+| `/lang` | messages in English or French |
+
+Messages are in the language set by `language` in `config.yaml` (`en` or
+`fr`). `/lang` (or the 🌐 button) switches it; the choice is saved in
+`state/language.json` and also used by the watchdog. Strategy details
+(e.g. "trend: BTC 75%") stay in English. Translations live in `bot/i18n.py`;
+a test fails if a message has no French version.
 
 A daily summary is sent at midnight UTC, and a weekly report + chart every Monday.
 Everything is centralised in Telegram: no web page to expose.

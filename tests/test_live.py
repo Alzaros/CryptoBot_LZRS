@@ -163,7 +163,7 @@ def test_telegram_menu_buttons_and_confirmation(tmp_path):
     n.token = ""  # no network calls for answerCallbackQuery
     cmds = TelegramCommands(n, bot.telegram_handlers())
     assert cmds.handle_update(_update(42, "/start")) == "menu"
-    assert n.sent[-1][1] == TelegramCommands.MENU
+    assert n.sent[-1][1] == TelegramCommands._buttons(TelegramCommands.MENU)
     # Pause needs a confirmation: nothing changes on the first press.
     assert cmds.handle_update(_press(42, "ask:/pause_eur")) == "confirm"
     assert not bot.control.read().get("paused")
@@ -172,6 +172,30 @@ def test_telegram_menu_buttons_and_confirmation(tmp_path):
     # A stranger's button press is ignored.
     assert cmds.handle_update(_press(999, "do:/resume")) is None
     assert bot.control.read()["paused"] is True
+
+
+def test_lang_switches_telegram_messages(tmp_path):
+    from bot import i18n
+
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    n = RecordingNotifier()
+    n.token = ""
+    cmds = TelegramCommands(n, bot.telegram_handlers())
+    try:
+        assert cmds.handle_update(_update(42, "/lang")) == "lang"
+        assert "Français" in str(n.sent[-1][1])
+        assert "français" in cmds.handle_update(_press(42, "do:/lang_fr"))
+        assert "En pause" in cmds.handle_update(_update(42, "/pause"))
+        cmds.handle_update(_update(42, "/menu"))
+        assert n.sent[-1][0] == "Que veux-tu faire ?"
+        # Saved: a restarted bot speaks French too.
+        i18n.set_language("en")
+        make_bot(tmp_path, make_prices([100.0] * 10))
+        assert i18n.current() == "fr"
+        assert "English" in cmds.handle_update(_press(42, "do:/lang_en"))
+        assert "Resumed" in cmds.handle_update(_update(42, "/resume"))
+    finally:
+        i18n.set_language("en")
 
 
 def test_weekly_report_and_history(tmp_path):
