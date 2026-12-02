@@ -1,12 +1,12 @@
-"""Quelles cryptos ajouter au panier ? Stratégie ensemble actuelle, bougies
-journalières (prix de référence CoinMetrics, dépôt github.com/coinmetrics/data),
-frais maker Kraken 0,40 % + 0,10 %.
+"""Which coins to add to the basket? Current ensemble strategy, daily bars
+(CoinMetrics reference prices, github.com/coinmetrics/data), Kraken maker fee
+0.40% + 0.10%.
 
-Le seuil de rééquilibrage est mis à l'échelle (0,8 / nombre de cryptos) : avec
-4 cryptos c'est le 0,20 actuel ; avec plus de cryptos, 0,20 bloquerait tout
-ordre (une crypto pèse au plus 1/n).
+The rebalance threshold is scaled (0.8 / number of coins): with 4 coins it is
+the current 0.20; with more coins, 0.20 would block every order (a coin weighs
+at most 1/n).
 
-    python -m research.basket_candidates <dossier des csv coinmetrics>
+    python -m research.basket_candidates <coinmetrics csv dir>
 """
 import itertools
 import sys
