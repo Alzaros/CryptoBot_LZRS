@@ -123,3 +123,23 @@ def test_measured_pair_cost_changes_the_route():
     # Measured: the /BTC pairs are in fact tighter, so BTC wins.
     cost = default_leg_cost(0.004, 0.001, 0.002, per_pair={"ETH/BTC": 0.0002, "XRP/BTC": 0.0002})
     assert best_route("ETH", "XRP", PAIRS, ["BTC", "USDC"], cost) == [("ETH", "BTC"), ("XRP", "BTC")]
+
+
+def test_coin_leaving_the_basket_does_not_take_the_hub_amount_of_another_swap(tmp_path):
+    """BTC leaves the basket (target 0) and is also the hub of XRP -> TRX: the
+    BTC received from XRP must go on to TRX, not be sold to cash with BTC."""
+    import numpy as np
+
+    from bot.broker import PaperBroker
+    from bot.config import Config
+
+    cfg = Config(coins=["BTC", "XRP", "TRX"], routing={"cash": "USDC", "hubs": ["BTC", "USDC"]})
+    b = PaperBroker(cfg, tmp_path / "p.json")
+    b.pairs = {("BTC", "EUR"), ("XRP", "EUR"), ("TRX", "EUR"), ("USDC", "EUR"), ("BTC", "USDC"),
+               ("XRP", "BTC"), ("TRX", "BTC")}
+    prices = {"BTC": 50000.0, "XRP": 1.0, "TRX": 0.1, "USDC": 0.9}
+    b.p.cash, b.p.qty = 0.0, {"BTC": 0.001, "XRP": 150.0, "TRX": 0.0, "USDC": 0.0}
+    b.rebalance(np.array([0.0, 0.0, 0.3]), prices, "test", pd.Timestamp("2026-01-01", tz="UTC"))
+    assert 55 < b.p.qty["TRX"] * prices["TRX"] < 65  # 30% of 200 EUR, not every BTC held
+    assert b.p.qty["USDC"] * prices["USDC"] > 120  # the rest went to cash
+    assert b.p.qty["BTC"] < 1e-9 and b.p.qty["XRP"] < 1e-9

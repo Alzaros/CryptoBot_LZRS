@@ -362,6 +362,18 @@ Back to paper: `MODE=paper` and restart.
   the watchdog follow `MODE`.
 - The bot manages the whole Kraken account (see below). Assets with no EUR
   price (staked `ETH.F`, dust) are left out of its value and never traded.
+- Safety of real orders: a buy is sized so that its cost plus the taker fee
+  (`costs.taker_fee_rate`) always fits in the balance; every order carries the
+  bot's Kraken `userref`, and the bot's own orders left open by a
+  crash are cancelled before the next rebalance (orders placed by hand are
+  never touched). A failed order does not stop the others: Telegram lists the
+  failures and the rebalance is tried again at the next cycles (4 times).
+- No hidden sale to EUR: when the cash asset is not EUR, a strategy rebalance
+  that would sell to EUR (taxable) is refused and reported. Only the safety
+  exits (drawdown guard, emergency exit, `/pause_eur`) may fall back to EUR.
+- Deposits and withdrawals change the account value: a withdrawal of 30% or
+  more looks like a crash to the drawdown guard and would sell everything.
+  Pause the bot (`/pause`) before moving money, then `/resume`.
 - `ensemble.btc_filter` (off): altcoins only when BTC's own trend is up.
   Compare before enabling:
   `python -m scripts.run_backtest --no-guard --yearly` vs the same with `--btc-filter`.

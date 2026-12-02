@@ -110,14 +110,18 @@ class PaperBroker:
         # A coin leaving the basket entirely: its last order takes the whole
         # balance, so no dust is left behind.
         last_leg = {leg.src: i for i, leg in enumerate(legs) if leg.stage == 0}
+        start = {a: self.balance(a) for a in [*self.p.qty, "EUR"]}  # before any order
         fills = []
         for i, leg in enumerate(legs):
             base, quote = leg.pair
             sell_all = (leg.src in self.cfg.coins and target[self.cfg.coins.index(leg.src)] == 0
                         and last_leg.get(leg.src) == i)
-            have = self.balance(leg.src) * prices[leg.src]
+            # "All" = what was held before this rebalance, not what a hub leg may
+            # have added since (that is meant for a later leg).
+            q_have = min(self.balance(leg.src), start.get(leg.src, 0.0)) if sell_all else self.balance(leg.src)
+            have = q_have * prices[leg.src]
             v = have if sell_all else min(leg.value, have)
-            q_src = self.balance(leg.src) if sell_all else v / prices[leg.src]
+            q_src = q_have if sell_all else v / prices[leg.src]
             q_base = v / prices[base]
             if v < self.min_order_eur or q_base < (min_amounts or {}).get(base, 0):
                 continue  # too small for Kraken

@@ -348,6 +348,57 @@ def test_bot_runs_on_the_real_broker(tmp_path):
     for _ in range(3):
         bot.market.advance()
         bot.step()
-    assert ex.created and all(c[3] == {"postOnly": True} for c in ex.created)  # maker orders only
+    assert ex.created and all(c[0] == "limit" and c[3]["postOnly"] for c in ex.created)  # maker orders only
     assert "[LIVE]" in bot.status_text()
     assert broker.p.peak > 0 and (tmp_path / "live.json").exists()
+
+
+def test_decision_retried_when_the_cycle_fails_after_reading_bars(tmp_path):
+    """The bars of a decision were read, then the cycle failed (e.g. no price for
+    USDC): the decision must be made at the next cycle, not a day later."""
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(48 * 10)]), every=24)
+    bot.warmup()
+    assert bot.strategy.ready
+    while True:  # step up to the bar just before midnight UTC
+        nxt = bot.market.all.index[bot.market.now_idx] + pd.Timedelta(minutes=30)
+        if nxt.hour == 0 and nxt.minute == 0:
+            break
+        bot.market.advance()
+        bot.step()
+    bot.last_decision = None
+    real = bot._update_extra_prices
+
+    def fail():
+        raise RuntimeError("network")
+
+    bot._update_extra_prices = fail
+    bot.market.advance()
+    with pytest.raises(RuntimeError):
+        bot.step()  # the midnight bar is read, then the cycle fails
+    assert bot.last_decision is None
+    bot._update_extra_prices = real
+    bot.market.advance()
+    bot.step()  # 00:30 is not a decision bar, but the missed decision is made now
+    assert bot.last_decision is not None
+
+
+def test_failed_orders_are_retried_then_given_up(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(48 * 10)]))
+    bot.warmup()
+    calls = []
+
+    def failing(*a, **k):
+        calls.append(1)
+        bot.broker.last_errors = ["buy BTC/EUR: EOrder:Insufficient funds"]
+        return []
+
+    bot.broker.rebalance = failing
+    bot.strategy.s.is_decision_bar = False
+    bot._pending_decision = True
+    bot.strategy.s.on_bar_orig = bot.strategy.s.on_bar
+    bot.strategy.s.on_bar = lambda *a, **k: (bot.strategy.s.on_bar_orig(*a, **k),
+                                             setattr(bot.strategy.s, "is_decision_bar", False))
+    for _ in range(Bot.MAX_RETRIES + 3):
+        bot.market.advance()
+        bot.step()
+    assert len(calls) == Bot.MAX_RETRIES + 1  # first try + retries, then given up
