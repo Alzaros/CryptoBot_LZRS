@@ -199,7 +199,7 @@ class ReportsConfig(BaseModel):
 
 
 class BacktestConfig(BaseModel):
-    initial_capital: float = Field(200, gt=0)
+    initial_capital: float = Field(1000, gt=0)
 
 
 class Config(BaseModel):

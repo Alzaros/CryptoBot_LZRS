@@ -114,4 +114,4 @@ routing:
   hubs: [BTC, USDC]     # intermediaries when there is no direct pair; EUR only as a last resort
 
 backtest:
-  initial_capital: 200
+  initial_capital: 1000

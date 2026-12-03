@@ -21,7 +21,7 @@ import pandas as pd
 from bot.config import Config
 from bot.routing import Leg, Pair, default_leg_cost, plan
 
-log = logging.getLogger("krakenbot")
+log = logging.getLogger("cryptobot")
 
 
 @dataclass

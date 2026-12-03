@@ -17,7 +17,7 @@ import urllib.request
 from bot.i18n import t
 import uuid
 
-log = logging.getLogger("krakenbot")
+log = logging.getLogger("cryptobot")
 
 
 class Notifier:

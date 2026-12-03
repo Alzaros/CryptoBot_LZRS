@@ -12,7 +12,7 @@ emergency blocks, equity and price history, order ledger, freeze record).
 
 Restore: stop the bot, then
     tar -xzf backups/state-<date>.tar.gz     (recreates state/)
-Run daily by deploy/krakenbot-backup.timer.
+Run daily by deploy/cryptobot-backup.timer.
 """
 
 import argparse
@@ -50,7 +50,7 @@ def main() -> None:
         from bot.notifier import Notifier
 
         load_env()
-        ok = Notifier().send_document(out.read_bytes(), out.name, "KrakenBot state backup")
+        ok = Notifier().send_document(out.read_bytes(), out.name, "CryptoBot_LZRS state backup")
         print("Sent to Telegram" if ok else "Could not send it to Telegram")
 
 

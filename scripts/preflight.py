@@ -167,7 +167,7 @@ def main() -> None:
         n = Notifier()
         if not n.enabled:
             rep.line(FAIL, "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID missing from .env")
-        elif n.send(t("✅ KrakenBot preflight: Telegram works. No order was placed.")):
+        elif n.send(t("✅ CryptoBot_LZRS preflight: Telegram works. No order was placed.")):
             rep.line(OK, "Telegram test message sent")
         else:
             rep.line(FAIL, "Telegram did not accept the message (token or chat id wrong?)")

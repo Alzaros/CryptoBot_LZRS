@@ -33,15 +33,15 @@ FR = {
         "Tout est vendu en {cash}, bot en pause. Reprise avec /resume (Telegram) ou : python -m bot.live resume",
     "🚨 {reason}.\nSelling to {cash} now; the other coins are kept.":
         "🚨 {reason}.\nVente en {cash} immédiate ; les autres cryptos sont gardées.",
-    "⚠️ KrakenBot error: {error}. The bot keeps running; see logs/bot.log":
-        "⚠️ Erreur KrakenBot : {error}. Le bot continue ; voir logs/bot.log",
-    "🤖 KrakenBot started [{mode}], strategy '{strategy}' on {coins}\n":
-        "🤖 KrakenBot démarré [{mode}], stratégie '{strategy}' sur {coins}\n",
+    "⚠️ CryptoBot_LZRS error: {error}. The bot keeps running; see logs/bot.log":
+        "⚠️ Erreur CryptoBot_LZRS : {error}. Le bot continue ; voir logs/bot.log",
+    "🤖 CryptoBot_LZRS started [{mode}], strategy '{strategy}' on {coins}\n":
+        "🤖 CryptoBot_LZRS démarré [{mode}], stratégie '{strategy}' sur {coins}\n",
     "PAPER": "SIMULÉ",
     "LIVE": "RÉEL",
     # Preflight (scripts/preflight.py)
-    "✅ KrakenBot preflight: Telegram works. No order was placed.":
-        "✅ Vérification KrakenBot : Telegram fonctionne. Aucun ordre n'a été passé.",
+    "✅ CryptoBot_LZRS preflight: Telegram works. No order was placed.":
+        "✅ Vérification CryptoBot_LZRS : Telegram fonctionne. Aucun ordre n'a été passé.",
     # Orders
     "[{mode}] {reason}\n": "[{mode}] {reason}\n",
     "\nPortfolio: {value:.2f} EUR": "\nPortefeuille : {value:.2f} EUR",
@@ -60,8 +60,8 @@ FR = {
     "📅 Weekly report: not enough history yet.": "📅 Bilan de la semaine : pas encore assez d'historique.",
     "Since {date}": "Depuis le {date}",
     # Status
-    "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})":
-        "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} depuis le {date})",
+    "📊 CryptoBot_LZRS [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})":
+        "📊 CryptoBot_LZRS [{mode}] - {value:.2f} EUR ({perf:+.1%} depuis le {date})",
     "Peak {peak:.2f} EUR | drawdown {dd:+.1%}": "Plus haut {peak:.2f} EUR | chute {dd:+.1%}",
     "⏸️ PAUSED ({reason})": "⏸️ EN PAUSE ({reason})",
     "{coin} until {until} UTC": "{coin} jusqu'au {until} UTC",
@@ -119,16 +119,16 @@ FR = {
     "🇬🇧 Messages in English from now on.": "🇬🇧 Messages in English from now on.",
     "🇫🇷 Messages en français à partir de maintenant.": "🇫🇷 Messages en français à partir de maintenant.",
     # Watchdog
-    "🚨 KrakenBot is not responding: last cycle {age:.0f} min ago ({last} UTC).\n"
-    "Check: sudo systemctl status krakenbot / journalctl -u krakenbot -n 50":
-        "🚨 KrakenBot ne répond plus : dernier cycle il y a {age:.0f} min ({last} UTC).\n"
-        "Vérifier : sudo systemctl status krakenbot / journalctl -u krakenbot -n 50",
-    "✅ KrakenBot is responding again.": "✅ KrakenBot répond de nouveau.",
-    "⚠️ KrakenBot missed its strategy decision: last one {age:.0f} h ago ({last} UTC), "
-    "one expected every {every:.0f} h.\nCheck: journalctl -u krakenbot -n 100":
-        "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
-        "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
-    "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    "🚨 CryptoBot_LZRS is not responding: last cycle {age:.0f} min ago ({last} UTC).\n"
+    "Check: sudo systemctl status cryptobot / journalctl -u cryptobot -n 50":
+        "🚨 CryptoBot_LZRS ne répond plus : dernier cycle il y a {age:.0f} min ({last} UTC).\n"
+        "Vérifier : sudo systemctl status cryptobot / journalctl -u cryptobot -n 50",
+    "✅ CryptoBot_LZRS is responding again.": "✅ CryptoBot_LZRS répond de nouveau.",
+    "⚠️ CryptoBot_LZRS missed its strategy decision: last one {age:.0f} h ago ({last} UTC), "
+    "one expected every {every:.0f} h.\nCheck: journalctl -u cryptobot -n 100":
+        "⚠️ CryptoBot_LZRS a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
+        "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u cryptobot -n 100",
+    "✅ CryptoBot_LZRS made its strategy decision again.": "✅ CryptoBot_LZRS a de nouveau pris sa décision de stratégie.",
     # Weekly report
     "📅 Weekly report [{mode}] · {value:.2f} EUR": "📅 Bilan de la semaine [{mode}] · {value:.2f} EUR",
     "📈 Performance": "📈 Performance",
