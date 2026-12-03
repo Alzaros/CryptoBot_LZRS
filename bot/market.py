@@ -48,6 +48,11 @@ class KrakenMarket:
         t = self._retry(lambda: self.ex.fetch_ticker(f"{asset}/{self.cfg.quote}"))
         return float(t["last"])
 
+    def usd_price(self, asset: str) -> float:
+        """Last USD price of an asset (e.g. USDC/USD, to watch its peg)."""
+        t = self._retry(lambda: self.ex.fetch_ticker(f"{asset}/USD"))
+        return float(t["last"])
+
     @staticmethod
     def _retry(fn, attempts: int = 3):
         for i in range(attempts):

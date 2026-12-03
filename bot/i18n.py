@@ -134,6 +134,19 @@ FR = {
         "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
         "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
     "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    # Market-data alerts
+    "📉 No new prices from Kraken for {minutes:.0f} min (last bar closed {last} UTC). "
+    "Decisions and safety exits are on hold until prices come back.":
+        "📉 Plus de nouveaux prix de Kraken depuis {minutes:.0f} min (dernière bougie close à {last} UTC). "
+        "Décisions et sorties d'urgence en attente jusqu'au retour des prix.",
+    "📉 Price of {coins} unchanged for {hours:.0f} h: Kraken data may be stuck.":
+        "📉 Prix de {coins} inchangé depuis {hours:.0f} h : les données Kraken sont peut-être bloquées.",
+    "✅ Kraken prices are updating again.": "✅ Les prix Kraken se mettent de nouveau à jour.",
+    "💵 USDC is worth {price:.4f} $ (alert below {limit:.2f} $): the stablecoin is losing its peg. "
+    "The bot keeps its cash in USDC: consider /pause and check the news about Circle.":
+        "💵 L'USDC vaut {price:.4f} $ (alerte sous {limit:.2f} $) : le stablecoin décroche. "
+        "Le bot garde ses liquidités en USDC : envisage /pause et regarde les nouvelles sur Circle.",
+    "✅ USDC is back above {limit:.2f} $.": "✅ L'USDC est revenu au-dessus de {limit:.2f} $.",
     # Balance reconciliation
     "🛑 [{mode}] Kraken balances changed without an order from the bot:\n{lines}\n"
     "Bot paused, positions kept. A deposit or a withdrawal? Send /resume to accept the new "

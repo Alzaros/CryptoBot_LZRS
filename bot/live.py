@@ -43,6 +43,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from bot import alerts
 from bot.broker import PaperBroker, execution_stats
 from bot.config import Config, load_config
 from bot.emergency import EmergencyExit
@@ -211,6 +212,9 @@ class Bot:
         self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
         self.freeze = Freeze(cfg, state_dir)
         self.reconciler = Reconciler(state_dir)
+        self.stale_alert = alerts.Incident(Path(state_dir) / "alert_stale_prices", notifier)
+        self.usdc_alert = alerts.Incident(Path(state_dir) / "alert_usdc_peg", notifier)
+        self._recent_closes: list[dict] = []
         self.ledger = Ledger(Path(state_dir) / "fills.csv", "live" if getattr(broker, "live", False) else "paper")
         self.last_bar: pd.Timestamp | None = None
         self.last_decision: dict | None = None
@@ -265,6 +269,9 @@ class Bot:
         bars = _align({c: self.market.closed_bars(c, self.cfg.timeframe, 50) for c in coins}, coins)
         bars = bars[bars.index > self.last_bar] if self.last_bar is not None else bars
         if bars.empty:
+            # Alive but no new prices: say so (the watchdog only sees a dead bot).
+            self.heartbeat.write_text(now.isoformat())
+            self._check_prices(now)
             return []
         decision_due = False
         for ts, row in bars.iterrows():
@@ -275,6 +282,8 @@ class Bot:
             decision_due |= self.strategy.is_decision_bar
         self.last_bar = bars.index[-1]
         self.prices = bars.iloc[-1].to_dict()
+        self._recent_closes = (self._recent_closes + [r.to_dict() for _, r in bars.iterrows()])[-alerts.FROZEN_BARS:]
+        self._check_prices(now)
         # Remembered before anything can fail below: the bars are consumed now.
         if decision_due:
             self._pending_decision, self._failed_trades = True, 0
@@ -286,6 +295,20 @@ class Bot:
             self._save_balances(now)
         self._after_cycle(now)
         return fills
+
+    # --- Market-data alerts ----------------------------------------------------------
+    def _check_prices(self, now: pd.Timestamp) -> None:
+        """Stale Kraken prices and USDC de-peg (bot/alerts.py). Never blocks a cycle."""
+        try:
+            last_close = None if self.last_bar is None else self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
+            self.stale_alert.update(alerts.stale_problem(last_close, now, self._recent_closes),
+                                    t("✅ Kraken prices are updating again."))
+            if self.cfg.routing.cash == "USDC" or self.broker.p.qty.get("USDC"):
+                usd = self.market.usd_price("USDC") if hasattr(self.market, "usd_price") else None
+                self.usdc_alert.update(alerts.usdc_problem(usd), t("✅ USDC is back above {limit:.2f} $.",
+                                                                   limit=alerts.USDC_MIN_USD))
+        except Exception:  # noqa: BLE001 - a monitoring failure must not stop trading
+            log.warning("Price checks failed", exc_info=True)
 
     # --- Reconciliation (live only) -------------------------------------------------
     def _reconcile(self, now: pd.Timestamp) -> None:
