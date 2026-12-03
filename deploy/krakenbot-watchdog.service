@@ -1,9 +1,10 @@
 # Runs the watchdog once (triggered every 15 minutes by krakenbot-watchdog.timer).
+# Install: see the "Watchdog" section of README.md (replace YOUR_USER with your login).
 [Unit]
 Description=KrakenBot watchdog check
 
 [Service]
 Type=oneshot
-User=usr-alban
-WorkingDirectory=/home/usr-alban/KrakenBot
-ExecStart=/home/usr-alban/KrakenBot/.venv/bin/python -m bot.watchdog
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/KrakenBot
+ExecStart=/home/YOUR_USER/KrakenBot/.venv/bin/python -m bot.watchdog
