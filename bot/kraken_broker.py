@@ -304,6 +304,7 @@ class KrakenBroker:
             if not got and order.get("status") != "closed":
                 self.sleep(self.poll_s)  # post-only refused (price crossed): give the book a moment
 
+        maker_filled = filled  # what the post-only orders got (maker fee)
         if filled < qty:
             book = self.ex.fetch_order_book(sym, limit=5)
             price = book["asks"][0][0] if side == "buy" else book["bids"][0][0]  # what a market order pays
@@ -320,4 +321,5 @@ class KrakenBroker:
         avg = cost / filled
         to_eur = prices.get(quote, 1.0)  # cost and fee are in the quote currency
         log.info("LIVE %s %.8g %s @ %.8g %s (fee %.6g %s)", side, filled, base, avg, quote, fee, quote)
-        return Fill(now.isoformat(), side, base, filled, avg, cost * to_eur, fee * to_eur, reason, quote)
+        return Fill(now.isoformat(), side, base, filled, avg, cost * to_eur, fee * to_eur, reason, quote,
+                    maker_share=maker_filled / filled)

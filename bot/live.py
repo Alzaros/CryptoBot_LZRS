@@ -43,7 +43,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from bot.broker import PaperBroker
+from bot.broker import PaperBroker, execution_stats
 from bot.config import Config, load_config
 from bot.emergency import EmergencyExit
 from bot.freeze import Freeze
@@ -403,7 +403,11 @@ class Bot:
         lines = [t("🧾 Last {n} orders [{mode}]", n=len(fills), mode=self.mode)]
         for f in fills:
             icon = "🟢" if f["side"] == "buy" else "🔴"
-            lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {_fill_text(f)}")
+            how = "" if f.get("maker_share") is None else (" [maker]" if f["maker_share"] >= 0.999 else
+                                                         f" [maker {f['maker_share']:.0%}]")
+            lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {_fill_text(f)}{how}")
+        if any(f.get("maker_share") is not None for f in self.broker.p.fills):
+            lines.append(self.execution_text())
         return "\n".join(lines)
 
     def weekly_report(self, at: pd.Timestamp) -> str:
@@ -430,6 +434,7 @@ class Bot:
         dd = (h["value"] / h["value"].cummax() - 1).min()
         n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= at - pd.Timedelta(days=7))
         lines.append(t("Max drawdown so far {dd:+.1%} | orders this week: {n}", dd=dd, n=n_orders))
+        lines.append(self.execution_text(at - pd.Timedelta(days=7)))
         since = self.freeze.since()
         if since is not None:
             lines.append(t("🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)",
@@ -465,6 +470,16 @@ class Bot:
         return fills
 
     # --- Reporting -------------------------------------------------------------
+    def execution_text(self, since: pd.Timestamp | None = None) -> str:
+        """Maker fill rate of the real orders (the backtests assume maker fees)."""
+        st = execution_stats(self.broker.p.fills, since)
+        if st is None:
+            return t("⚙️ Order fills: no real order yet (simulated orders assume the maker fee)")
+        return t("⚙️ Order fills: {maker:.0%} maker (by value), {market}/{n} orders finished at market, "
+                 "fees paid {fee:.2%} (backtest assumes {assumed:.2%})",
+                 maker=st["maker_share"], market=st["to_market"], n=st["orders"], fee=st["fee_rate"],
+                 assumed=self.cfg.costs.fee_rate)
+
     def status_text(self) -> str:
         p = self.broker.p
         value = self.broker.value(self.prices) if self.prices else p.cash

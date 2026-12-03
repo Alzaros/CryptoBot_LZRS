@@ -134,6 +134,13 @@ FR = {
         "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
         "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
     "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    # Order fills (maker vs market)
+    "⚙️ Order fills: no real order yet (simulated orders assume the maker fee)":
+        "⚙️ Exécution : pas encore d'ordre réel (les ordres simulés supposent les frais maker)",
+    "⚙️ Order fills: {maker:.0%} maker (by value), {market}/{n} orders finished at market, "
+    "fees paid {fee:.2%} (backtest assumes {assumed:.2%})":
+        "⚙️ Exécution : {maker:.0%} en maker (en valeur), {market}/{n} ordres finis au marché, "
+        "frais payés {fee:.2%} (le backtest suppose {assumed:.2%})",
     # Config freeze
     "🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)":
         "🧊 Réglages figés depuis le {date} ({weeks:.1f} semaines d'observation)",

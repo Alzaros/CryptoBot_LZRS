@@ -207,3 +207,20 @@ def test_sale_to_eur_refused_when_cash_is_usdc_except_for_safety_exits():
     assert broker.rebalance(np.array([0.0]), prices, "trend: BTC 0%", _now()) == []
     assert ex.created == [] and "taxable" in broker.last_errors[0]
     assert broker.rebalance(np.array([0.0]), prices, "guard: -31% below peak", _now())
+
+
+def test_maker_share_is_recorded_and_reported():
+    from bot.broker import execution_stats
+
+    broker, _ = make(limit_fills=True)
+    maker = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC"))
+    assert maker[0].maker_share == 1.0
+    broker, _ = make(limit_fills=False)
+    market = broker.rebalance(np.array([1.0]), {"BTC": 50000.0}, "test", pd.Timestamp.now(tz="UTC"))
+    assert market[0].maker_share == 0.0
+    from dataclasses import asdict
+
+    st = execution_stats([asdict(maker[0]), asdict(market[0]), {"value": 10, "fee": 0.04, "time": "2026-01-01"}])
+    assert st["orders"] == 2 and st["to_market"] == 1  # the simulated fill (no maker_share) is ignored
+    assert 0.4 < st["maker_share"] < 0.6 and st["fee_rate"] > 0
+    assert execution_stats([{"value": 10, "fee": 0.04, "time": "2026-01-01"}]) is None
