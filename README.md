@@ -3,8 +3,9 @@
 A personal crypto trading bot for Kraken (spot only, no leverage), built
 around **honest backtesting** before any live trading.
 
-> ⚠️ Personal, experimental project. Crypto trading can lose all the capital
-> involved. Only use money you can afford to lose.
+> ⚠️ Personal, experimental project, shared as is. Not financial advice.
+> Crypto trading can lose all the capital involved. Only use money you can
+> afford to lose, and read the code before trusting it with real funds.
 
 ## Status
 
@@ -14,8 +15,9 @@ around **honest backtesting** before any live trading.
 - [x] Paper trading bot (simulated orders on live Kraken prices) + Telegram
 - [x] Maintenance mode (pause / resume, optionally move to the cash asset)
 - [x] systemd service for the VPS
-- [ ] 4-6 weeks of paper trading observation
-- [ ] Live trading (only after an explicit go)
+- [x] Crypto/crypto order routing (USDC as cash, EUR only when needed)
+- [x] Live trading on Kraken, behind `MODE=live` (paper is the default)
+- [ ] 4-6 weeks of paper trading observation before going live
 
 ## What we learned from the backtests (2022-2026)
 
@@ -50,17 +52,21 @@ bot/
   broker.py              paper broker (simulated orders, saved portfolio)
   routing.py             crypto/crypto order routing (direct pair, BTC / USDC, cash asset)
   market.py              live Kraken prices (public API)
+  emergency.py           per-coin emergency exit
   notifier.py            Telegram notifications and commands
+  i18n.py                Telegram messages in English / French
   charts.py              portfolio chart (PNG) sent on Telegram
   watchdog.py            alerts when the bot stops responding
-  kraken_broker.py       REAL Kraken orders (prepared, not enabled yet)
+  kraken_broker.py       REAL Kraken orders (used only with MODE=live)
   backtest.py            replays a strategy over history
   data.py                price download and loading
   synthetic.py           made-up prices for tests
 scripts/
   download_data.py       download history
   run_backtest.py        run one backtest (--yearly, --no-guard, --strategy ...)
-  check_pairs.py         list available Kraken pairs (EUR, BTC, ETH)
+  check_pairs.py         list available Kraken pairs (EUR, USDC, BTC, ETH)
+  measure_spreads.py     measure each pair's real order cost on Kraken
+  preflight.py           pre-production check (keys, permissions, dry run)
   sweep.py               compare "jump" settings
   sweep_trend.py         robust search: all-or-nothing trend following
   sweep_ensemble.py      robust search: ensemble strategy
@@ -71,6 +77,7 @@ scripts/
 deploy/
   krakenbot.service      systemd unit for the bot
   krakenbot-watchdog.service / .timer
+research/                one-off studies behind the README results (not used by the bot)
 tests/                   automated tests (python -m pytest)
 ```
 
@@ -273,7 +280,8 @@ python -m bot.live status      # portfolio, weights, P&L
 As a service (starts on boot, restarts on failure):
 
 ```bash
-sudo cp deploy/krakenbot.service /etc/systemd/system/
+# the unit files say YOUR_USER: this fills in your login (paths assume ~/KrakenBot)
+sed "s/YOUR_USER/$USER/g" deploy/krakenbot.service | sudo tee /etc/systemd/system/krakenbot.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now krakenbot
 journalctl -u krakenbot -f
@@ -332,7 +340,8 @@ Everything is centralised in Telegram: no web page to expose.
 ### Watchdog
 
 ```bash
-sudo cp deploy/krakenbot-watchdog.service deploy/krakenbot-watchdog.timer /etc/systemd/system/
+sed "s/YOUR_USER/$USER/g" deploy/krakenbot-watchdog.service | sudo tee /etc/systemd/system/krakenbot-watchdog.service
+sudo cp deploy/krakenbot-watchdog.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-watchdog.timer
 ```
 

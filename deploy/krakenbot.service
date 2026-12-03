@@ -1,6 +1,6 @@
 # systemd service for KrakenBot.
-# Install (adjust User and paths if your user or folder differ):
-#   sudo cp deploy/krakenbot.service /etc/systemd/system/
+# Install (replaces YOUR_USER with your login; adjust the paths if the bot is not in ~/KrakenBot):
+#   sed "s/YOUR_USER/$USER/g" deploy/krakenbot.service | sudo tee /etc/systemd/system/krakenbot.service
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now krakenbot
 # Logs:    journalctl -u krakenbot -f     (or tail -f logs/bot.log)
@@ -13,9 +13,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=usr-alban
-WorkingDirectory=/home/usr-alban/KrakenBot
-ExecStart=/home/usr-alban/KrakenBot/.venv/bin/python -m bot.live run
+User=YOUR_USER
+WorkingDirectory=/home/YOUR_USER/KrakenBot
+ExecStart=/home/YOUR_USER/KrakenBot/.venv/bin/python -m bot.live run
 # always: also restart after a clean exit (e.g. a sys.exit on a config error
 # fixed later). 60 s between tries, so a Kraken outage at startup is not hammered.
 Restart=always
