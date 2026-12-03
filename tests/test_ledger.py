@@ -29,7 +29,7 @@ def test_bot_writes_every_order_to_the_ledger_and_export_merges_old_ones(tmp_pat
     fills = bot.step()
     assert fills
     rows = Ledger(tmp_path / "fills.csv", "paper").read()
-    assert len(rows) == len(fills) and rows[0]["portfolio_value_eur"] == "200.00"
+    assert len(rows) == len(fills) and rows[0]["portfolio_value_eur"] == "1000.00"
     # An older order only known by the portfolio file is added to the export.
     data = json.loads((tmp_path / "paper.json").read_text())
     data["fills"].insert(0, {**data["fills"][0], "time": "2026-01-01T00:00:00+00:00"})

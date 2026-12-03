@@ -102,7 +102,7 @@ def test_coin_scope_safe_mode_sells_falling_coin_and_keeps_others_eligible():
 def test_flat_prices_without_fees_keep_capital():
     rows = [[100, 50, 10]] * 50
     r = run_backtest(make_cfg(), frame(rows), frame(rows))
-    assert r.equity.iloc[-1] == pytest.approx(200)
+    assert r.equity.iloc[-1] == pytest.approx(1000)
 
 
 def test_fees_are_charged():
@@ -111,7 +111,7 @@ def test_fees_are_charged():
     cfg.costs.fee_rate = 0.01
     r = run_backtest(cfg, frame(rows), frame(rows))
     assert len(r.trades) == 1  # a single initial buy
-    assert r.equity.iloc[-1] == pytest.approx(200 * 0.99)
+    assert r.equity.iloc[-1] == pytest.approx(1000 * 0.99)
 
 
 def test_orders_fill_at_next_open_not_current_close():
@@ -132,7 +132,7 @@ def test_drawdown_guard_halts_bot():
     r = run_backtest(cfg, frame(rows), frame(rows))
     assert r.halted_at is not None
     assert r.trades[-1].side == "sell"
-    assert r.equity.iloc[-1] < 200  # did not ride the rebound: bot halted
+    assert r.equity.iloc[-1] < 1000  # did not ride the rebound: bot halted
 
 
 def test_jumps_respect_min_hold():
@@ -209,7 +209,7 @@ def test_ensemble_goes_partially_in_and_out():
 def test_ensemble_flat_market_no_fees_keeps_capital():
     rows = [[100, 50, 10]] * 50
     r = run_backtest_weights(ens_cfg(), frame(rows), frame(rows))
-    assert r.equity.iloc[-1] == pytest.approx(200)
+    assert r.equity.iloc[-1] == pytest.approx(1000)
 
 
 def test_ensemble_fees_reduce_equity():

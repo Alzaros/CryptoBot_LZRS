@@ -73,17 +73,17 @@ def test_paper_swap_never_touches_eur(tmp_path):
     # EUR -> USDC (non-taxable purchase), then USDC -> BTC; nothing sold for EUR.
     assert all(not (f.side == "sell" and f.quote == "EUR") for f in fills)
     assert b.p.cash == pytest.approx(0)
-    assert b.p.qty["BTC"] * PRICES["BTC"] == pytest.approx(100, rel=0.02)
-    assert b.p.qty["USDC"] * PRICES["USDC"] == pytest.approx(100, rel=0.02)
+    assert b.p.qty["BTC"] * PRICES["BTC"] == pytest.approx(500, rel=0.02)
+    assert b.p.qty["USDC"] * PRICES["USDC"] == pytest.approx(500, rel=0.02)
     # Trend moves from BTC to ETH: one ETH/BTC order, no EUR, no USDC.
     fills = b.rebalance(np.array([0.0, 0.5, 0.0]), PRICES, "swap", NOW)
     assert [(f.coin, f.quote, f.side) for f in fills] == [("ETH", "BTC", "buy")]
     assert b.p.qty["BTC"] == 0
-    assert b.p.qty["ETH"] * PRICES["ETH"] == pytest.approx(100, rel=0.02)
+    assert b.p.qty["ETH"] * PRICES["ETH"] == pytest.approx(500, rel=0.02)
     # Exit everything: goes to USDC.
     b.rebalance(np.zeros(3), PRICES, "exit", NOW)
     assert b.p.qty["ETH"] == 0 and b.p.cash == pytest.approx(0)
-    assert b.value(PRICES) == pytest.approx(200, rel=0.03)
+    assert b.value(PRICES) == pytest.approx(1000, rel=0.03)
 
 
 def test_paper_eur_cash_without_swaps_is_unchanged(tmp_path):
