@@ -8,6 +8,8 @@ Commands:
     python -m bot.live pause             # stop trading, keep positions (e.g. before a VPS update)
     python -m bot.live pause --to-eur    # stop trading AND sell everything to the cash asset (USDC)
     python -m bot.live resume            # trade again (also clears a drawdown-guard pause)
+    python -m bot.live reset-paper       # paper only: archive the simulated portfolio, start again
+                                         # from backtest.initial_capital (stop the service first)
 
 Paper and live keep separate state: state/ for paper, state/live/ for live
 (portfolio bookkeeping, equity history, pause file...). The commands above
@@ -44,6 +46,7 @@ import pandas as pd
 from bot.broker import PaperBroker
 from bot.config import Config, load_config
 from bot.emergency import EmergencyExit
+from bot.freeze import Freeze
 from bot.ensemble import needs_rebalance
 from bot.i18n import LanguageFile, t
 from bot.notifier import Notifier
@@ -202,6 +205,7 @@ class Bot:
         self.heartbeat = Path(state_dir) / "heartbeat"
         self.strategy = StrategyAdapter(cfg)
         self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
+        self.freeze = Freeze(cfg, state_dir)
         self.last_bar: pd.Timestamp | None = None
         self.last_decision: dict | None = None
         self.prices: dict[str, float] = {}
@@ -426,6 +430,10 @@ class Bot:
         dd = (h["value"] / h["value"].cummax() - 1).min()
         n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= at - pd.Timedelta(days=7))
         lines.append(t("Max drawdown so far {dd:+.1%} | orders this week: {n}", dd=dd, n=n_orders))
+        since = self.freeze.since()
+        if since is not None:
+            lines.append(t("🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)",
+                           date=f"{since:%Y-%m-%d}", weeks=(at - since).total_seconds() / (7 * 86400)))
         prices = self.price_history.load()
         if len(prices) >= 2:
             past = prices[prices.index <= at - pd.Timedelta(days=7)]
@@ -541,6 +549,11 @@ class Bot:
         from bot.notifier import TelegramCommands
 
         self.warmup()
+        since, changed = self.freeze.check()
+        if changed:
+            self.notify.send(t("🧊 config.yaml changed: the paper-trading observation restarts today ({date}). "
+                               "Every change resets the 4-6 weeks needed to judge the strategy.",
+                               date=f"{since:%Y-%m-%d}"))
         self.commands = TelegramCommands(self.notify, self.telegram_handlers())
         threading.Thread(target=self.commands.run_forever, daemon=True, name="telegram").start()
         self.notify.send(t("🤖 KrakenBot started [{mode}], strategy '{strategy}' on {coins}\n",
@@ -624,9 +637,28 @@ def make_broker(cfg: Config, mode: str, state_dir: Path):
     return KrakenBroker(cfg, ex, state_dir / "live_portfolio.json")
 
 
+# Paper files that describe one simulated run. Prices, language and the
+# heartbeat are kept: they don't depend on the run.
+PAPER_RUN_FILES = ("paper_portfolio.json", "equity.csv", "fills.csv", "emergency.json", "control.json",
+                   "freeze.json", "last_decision", "reconcile.json")
+
+
+def reset_paper(state: Path, now: pd.Timestamp | None = None) -> Path:
+    """Move the files of the current paper run to state/archive/<date>/: the
+    next start is a fresh simulated portfolio (e.g. at the config freeze, so
+    that paper trading and the backtest start from the same point)."""
+    now = now or pd.Timestamp.now(tz="UTC")
+    dest = state / "archive" / f"paper-{now:%Y%m%d-%H%M%S}"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in PAPER_RUN_FILES:
+        if (state / name).exists():
+            (state / name).replace(dest / name)
+    return dest
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["run", "status", "pause", "resume"])
+    p.add_argument("command", choices=["run", "status", "pause", "resume", "reset-paper"])
     p.add_argument("--to-eur", action="store_true", help="pause: also sell everything to the cash asset (routing.cash, e.g. USDC); the flag name is historical")
     p.add_argument("--config", default="config.yaml")
     args = p.parse_args()
@@ -643,6 +675,13 @@ def main() -> None:
         return
     if args.command == "resume":
         print(control.resume())
+        return
+    if args.command == "reset-paper":
+        if mode != "paper":
+            sys.exit("reset-paper only works with MODE=paper: the live portfolio is the real Kraken account")
+        dest = reset_paper(state)
+        print(f"Previous paper run archived in {dest}. Start the bot again: it starts from "
+              f"{cfg.backtest.initial_capital:.0f} EUR in cash, with the settings frozen from now on.")
         return
 
     from bot.market import KrakenMarket

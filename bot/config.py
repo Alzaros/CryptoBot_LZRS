@@ -9,6 +9,7 @@ Secrets (Kraken keys, Telegram token) are NOT here: they live in the .env
 file, which is never committed.
 """
 
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -111,7 +112,7 @@ class RiskConfig(BaseModel):
     """Safety limits."""
 
     # If the portfolio falls this much from its peak, the bot sells everything
-    # to EUR and stops. 0.30 = -30%.
+    # to the cash asset (routing.cash) and stops. 0.30 = -30%.
     max_drawdown: float = Field(0.30, gt=0, lt=1)
     # Per-coin emergency exit, checked every bar: sell a held coin if it falls
     # this much from its highest close of the last emergency_window_hours,
@@ -198,6 +199,10 @@ class Config(BaseModel):
     # Language of the Telegram messages: "en" or "fr". Can be changed from
     # Telegram with /lang (saved in state/language.json, which then wins).
     language: Literal["en", "fr"] = "en"
+    # Date from which the settings are frozen for the paper-trading
+    # observation (bot/freeze.py). Informative: the bot detects any later
+    # change itself and restarts the observation.
+    frozen_since: date | None = None
     strategy: StrategyConfig = StrategyConfig()
     ensemble: EnsembleConfig = EnsembleConfig()
     rotation: RotationConfig = RotationConfig()

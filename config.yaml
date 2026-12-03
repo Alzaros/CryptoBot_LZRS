@@ -13,6 +13,13 @@
 #   strategy_type: jump, coins: [BTC]  (the "strategy" section below)
 #   -> +219%, max drawdown -34%, but only ~4 round trips per year.
 
+# FROZEN on 2026-12-03 for the paper-trading observation (4-6 weeks at least).
+# Every change below restarts the observation from zero: the bot detects it
+# (state/freeze.json) and says so on Telegram. Last changes before the freeze:
+# TRX added on 2026-11-30, crypto/crypto routing on 2026-12-02. All the
+# variants tested since (see research/) were rejected: do not tune further.
+frozen_since: 2026-12-03
+
 strategy_type: ensemble
 language: fr            # Telegram messages: en or fr (/lang in Telegram changes it)
 # TRX added on 2026-11-30, paper mode only (research/basket_candidates.py:

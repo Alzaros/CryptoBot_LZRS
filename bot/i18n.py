@@ -134,6 +134,13 @@ FR = {
         "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
         "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
     "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    # Config freeze
+    "🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)":
+        "🧊 Réglages figés depuis le {date} ({weeks:.1f} semaines d'observation)",
+    "🧊 config.yaml changed: the paper-trading observation restarts today ({date}). "
+    "Every change resets the 4-6 weeks needed to judge the strategy.":
+        "🧊 config.yaml a changé : l'observation en simulation repart d'aujourd'hui ({date}). "
+        "Chaque changement remet à zéro les 4 à 6 semaines nécessaires pour juger la stratégie.",
 }
 
 
