@@ -134,6 +134,13 @@ FR = {
         "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
         "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
     "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    # Balance reconciliation
+    "🛑 [{mode}] Kraken balances changed without an order from the bot:\n{lines}\n"
+    "Bot paused, positions kept. A deposit or a withdrawal? Send /resume to accept the new "
+    "balances. Otherwise check the orders and the history on Kraken first.":
+        "🛑 [{mode}] Les soldes Kraken ont changé sans ordre du bot :\n{lines}\n"
+        "Bot en pause, positions gardées. Un dépôt ou un retrait ? Envoie /resume pour accepter les nouveaux "
+        "soldes. Sinon, vérifie d'abord les ordres et l'historique sur Kraken.",
     # Order fills (maker vs market)
     "⚙️ Order fills: no real order yet (simulated orders assume the maker fee)":
         "⚙️ Exécution : pas encore d'ordre réel (les ordres simulés supposent les frais maker)",

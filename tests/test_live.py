@@ -431,3 +431,51 @@ def test_emergency_exit_sells_to_usdc_not_eur(tmp_path):
         market.advance()
         sold += [f for f in bot.step() if f.side == "sell" and "emergency" in f.reason]
     assert sold and all(f.coin == "BTC" and f.quote == "USDC" for f in sold)
+
+
+def test_reconciliation_pauses_on_a_deposit_and_resume_accepts_it(tmp_path):
+    from bot.kraken_broker import KrakenBroker
+    from tests.test_kraken_broker import FakeExchange
+
+    closes = make_prices(np.linspace(100, 200, 400))
+    cfg = Config(coins=COINS, strategy_type="ensemble",
+                 ensemble={"horizons_days": [1, 2], "decision_every_hours": 0.5, "rebalance_threshold": 0.1},
+                 costs={"limit_order_wait_s": 1})
+    ex = FakeExchange(limit_fills=True)
+    broker = KrakenBroker(cfg, ex, tmp_path / "live.json", sleep=lambda s: None, poll_s=0, balance_ttl_s=0)
+    sent = []
+    notifier = Notifier(token="", chat_id="")
+    notifier.send = lambda text, **k: sent.append(text)
+    bot = Bot(cfg, FakeMarket(closes), broker, notifier, state_dir=tmp_path)
+    bot.warmup()
+    for _ in range(3):  # the bot's own orders are never a mismatch
+        bot.market.advance()
+        bot.step()
+    assert not bot.control.read().get("paused")
+    start = broker.p.start_value
+    ex.balance["EUR"] = ex.balance.get("EUR", 0) + 100  # deposit made on Kraken
+    bot.market.advance()
+    bot.step()
+    ctl = bot.control.read()
+    assert ctl["paused"] and ctl["reason"] == "balance mismatch"
+    assert any("EUR: +100" in m for m in sent)
+    n_alerts = len(sent)
+    bot.market.advance()
+    bot.step()
+    assert len(sent) == n_alerts  # one alert per incident
+    bot.control.resume()
+    bot.market.advance()
+    bot.step()
+    assert not bot.control.read().get("paused")
+    assert abs(broker.p.start_value - (start + 100)) < 1e-6  # the deposit is not counted as a gain
+    bot.market.advance()
+    bot.step()
+    assert not bot.control.read().get("paused")
+
+
+def test_no_reconciliation_in_paper_mode(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    bot.market.advance()
+    bot.step()
+    assert not (tmp_path / "reconcile.json").exists()

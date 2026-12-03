@@ -50,6 +50,7 @@ from bot.freeze import Freeze
 from bot.ensemble import needs_rebalance
 from bot.i18n import LanguageFile, t
 from bot.notifier import Notifier
+from bot.reconcile import PAUSE_REASON as MISMATCH, Reconciler
 
 log = logging.getLogger("krakenbot")
 
@@ -117,7 +118,9 @@ class Control:
     def resume(self) -> str:
         was = self.read()
         # After a drawdown-guard pause, restart the peak from the current value.
-        self.write(paused=False, reset_peak=bool(was.get("reason") == "drawdown guard"))
+        # After a balance mismatch (deposit, withdrawal...): accept the new balances.
+        self.write(paused=False, reset_peak=was.get("reason") in ("drawdown guard", MISMATCH),
+                   accept_balances=was.get("reason") == MISMATCH)
         return t("▶️ Resumed: trading restarts at the next cycle.")
 
     def read(self) -> dict:
@@ -206,6 +209,7 @@ class Bot:
         self.strategy = StrategyAdapter(cfg)
         self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
         self.freeze = Freeze(cfg, state_dir)
+        self.reconciler = Reconciler(state_dir)
         self.last_bar: pd.Timestamp | None = None
         self.last_decision: dict | None = None
         self.prices: dict[str, float] = {}
@@ -273,9 +277,50 @@ class Bot:
         if decision_due:
             self._pending_decision, self._failed_trades = True, 0
         self._update_extra_prices()
-        fills = self._decide(now, self._pending_decision)
+        self._reconcile(now)
+        try:
+            fills = self._decide(now, self._pending_decision)
+        finally:  # even if an order failed half-way: the bot's own orders are not a mismatch
+            self._save_balances(now)
         self._after_cycle(now)
         return fills
+
+    # --- Reconciliation (live only) -------------------------------------------------
+    def _reconcile(self, now: pd.Timestamp) -> None:
+        """Compare Kraken's balances with those the bot ended its last cycle
+        with. A change the bot did not make pauses it (bot/reconcile.py)."""
+        if not getattr(self.broker, "live", False):
+            return
+        balances = self.broker.balances()
+        ctl = self.control.read()
+        if ctl.get("accept_balances"):  # /resume after a mismatch
+            flow = self.reconciler.external_flow(balances, self.prices)
+            self.broker.p.start_value += flow
+            self.broker.save()
+            self.reconciler.save(balances, now.isoformat())
+            self.control.write(**{**ctl, "accept_balances": False})
+            log.info("Balance change accepted: %+.2f EUR added to the start value", flow)
+            return
+        if ctl.get("reason") == MISMATCH and ctl.get("paused"):
+            return  # already reported, waiting for /resume
+        diffs = self.reconciler.differences(balances, self.prices)
+        if not diffs:
+            return
+        lines = "\n".join(f"{a}: {dq:+.8g} ({eur:+.2f} EUR)" for a, (dq, eur) in diffs.items())
+        log.warning("Balance mismatch: %s", diffs)
+        self.control.write(paused=True, to_eur=False, reason=MISMATCH)
+        self.notify.send(t("🛑 [{mode}] Kraken balances changed without an order from the bot:\n{lines}\n"
+                           "Bot paused, positions kept. A deposit or a withdrawal? Send /resume to accept the new "
+                           "balances. Otherwise check the orders and the history on Kraken first.",
+                           mode=self.mode, lines=lines))
+
+    def _save_balances(self, now: pd.Timestamp) -> None:
+        if not getattr(self.broker, "live", False):
+            return
+        ctl = self.control.read()
+        if ctl.get("reason") == MISMATCH and ctl.get("paused"):
+            return  # keep the old reference until the change is accepted
+        self.reconciler.save(self.broker.balances(), now.isoformat())
 
     def _update_extra_prices(self) -> None:
         """EUR price of the assets outside the basket that the bot may hold:
