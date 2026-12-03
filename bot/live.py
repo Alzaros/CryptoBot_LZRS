@@ -6,7 +6,7 @@ Commands:
     python -m bot.live run               # start the bot (systemd runs this)
     python -m bot.live status            # portfolio, weights, P&L
     python -m bot.live pause             # stop trading, keep positions (e.g. before a VPS update)
-    python -m bot.live pause --to-eur    # stop trading AND sell everything to EUR
+    python -m bot.live pause --to-eur    # stop trading AND sell everything to the cash asset (USDC)
     python -m bot.live resume            # trade again (also clears a drawdown-guard pause)
 
 Paper and live keep separate state: state/ for paper, state/live/ for live
@@ -17,7 +17,8 @@ How a cycle works (every 30 minutes, just after the bar closes):
   1. Fetch the newly closed 30-minute bars from Kraken (public API).
   2. Update the strategy indicators (same code as the backtest).
   3. Drawdown guard: if the portfolio is X% below its peak, sell everything
-     to EUR, pause, and alert on Telegram.
+     to the cash asset (routing.cash, USDC by default), pause, and alert on
+     Telegram. Same for the per-coin emergency exit, coin by coin.
   4. At decision time (e.g. midnight UTC for a daily strategy), compute the
      target weights and rebalance if the gap is worth the fees.
   5. Save the state. A daily summary is sent on Telegram at midnight UTC.
@@ -626,7 +627,7 @@ def make_broker(cfg: Config, mode: str, state_dir: Path):
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command", choices=["run", "status", "pause", "resume"])
-    p.add_argument("--to-eur", action="store_true", help="pause: also sell everything to EUR")
+    p.add_argument("--to-eur", action="store_true", help="pause: also sell everything to the cash asset (routing.cash, e.g. USDC); the flag name is historical")
     p.add_argument("--config", default="config.yaml")
     args = p.parse_args()
 

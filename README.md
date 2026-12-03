@@ -12,7 +12,7 @@ around **honest backtesting** before any live trading.
 - [x] Robust settings search (two separate periods, ranked by the worse one)
 - [x] Price history download (public data, no key)
 - [x] Paper trading bot (simulated orders on live Kraken prices) + Telegram
-- [x] Maintenance mode (pause / resume, optionally move to EUR)
+- [x] Maintenance mode (pause / resume, optionally move to the cash asset)
 - [x] systemd service for the VPS
 - [ ] 4-6 weeks of paper trading observation
 - [ ] Live trading (only after an explicit go)
@@ -125,7 +125,8 @@ python -m scripts.run_backtest --emergency 0.2
 The strategy decides once a day, but a coin can collapse in hours (LUNA,
 FTX...). With `risk.emergency_drop` set (e.g. `0.20`), the bot checks every
 30 minutes: a held coin that falls 20% from its highest close of the last
-24 hours is sold to EUR at once, with a 🚨 Telegram alert, and blocked for
+24 hours is sold at once to the cash asset (`routing.cash`, USDC by default),
+with a 🚨 Telegram alert, and blocked for
 `emergency_cooldown_hours`. The other coins are not touched. Blocks are kept
 in `state/emergency.json`, so they survive a restart, and `/status` shows them.
 
@@ -314,7 +315,7 @@ confirmation first.
 | `/orders` | last 10 orders |
 | `/report` | performance over 7 days and since start, vs holding BTC |
 | `/pause` | stop trading, keep positions |
-| `/pause_eur` | stop trading and sell everything to EUR |
+| `/pause_eur` | stop trading and sell everything to the cash asset (USDC) |
 | `/resume` | trade again (also after a drawdown-guard pause) |
 | `/lang` | messages in English or French |
 

@@ -6,7 +6,11 @@ This check runs on EVERY bar (every 30 minutes):
 
 - if a coin we hold has fallen more than `emergency_drop` (e.g. 20%) from its
   highest close of the last `emergency_window_hours` (e.g. 24 h), it is sold
-  to EUR right away;
+  right away to the cash asset of config.yaml (routing.cash, USDC by default:
+  not a taxable sale in France). Orders follow bot/routing.py, e.g. TRX goes
+  through BTC because there is no TRX/USDC pair. EUR is only a last resort,
+  when no route to the cash asset exists (a Kraken pair missing, or no USDC
+  price yet): an emergency sale must not be blocked by tax concerns;
 - it is then blocked for `emergency_cooldown_hours` (e.g. 72 h): the strategy
   cannot buy it back during that time, even if its trend still looks good.
 
