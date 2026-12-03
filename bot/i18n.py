@@ -85,12 +85,14 @@ FR = {
     "Commands (or use /menu for buttons):\n/status - portfolio and positions\n"
     "/chart - portfolio curve vs BTC and the basket, and each coin\n"
     "/report - performance over 7 days and since start, vs holding BTC\n"
+    "/compare - paper trading vs backtest over the same period\n"
     "/orders - last 10 orders\n"
     "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to cash\n"
     "/resume - trade again\n/lang - English / français\n/help - this message":
         "Commandes (ou /menu pour les boutons) :\n/status - portefeuille et positions\n"
         "/chart - courbe du portefeuille vs BTC et le panier, et chaque crypto\n"
         "/report - performance sur 7 jours et depuis le début, vs garder du BTC\n"
+        "/compare - simulation vs backtest sur la même période\n"
         "/orders - 10 derniers ordres\n"
         "/pause - arrêter de trader, garder les positions\n/pause_eur - arrêter et tout vendre en liquidités\n"
         "/resume - reprendre\n/lang - English / français\n/help - ce message",
@@ -134,6 +136,29 @@ FR = {
         "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
         "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
     "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    # Paper vs backtest
+    "🔬 Paper trading vs backtest, {start} -> {end} ({days:.0f} days)":
+        "🔬 Simulation vs backtest, {start} -> {end} ({days:.0f} jours)",
+    "Performance: paper {paper:+.2%} | backtest {bt:+.2%} | gap {gap:+.2%}":
+        "Performance : simulation {paper:+.2%} | backtest {bt:+.2%} | écart {gap:+.2%}",
+    "Max drawdown: paper {paper:+.1%} | backtest {bt:+.1%}":
+        "Pire chute : simulation {paper:+.1%} | backtest {bt:+.1%}",
+    "Rebalances: paper {paper} | backtest {bt}  (orders: {po} | {bo})":
+        "Rééquilibrages : simulation {paper} | backtest {bt}  (ordres : {po} | {bo})",
+    "Fees + slippage: paper {paper:.2f} EUR | backtest {bt:.2f} EUR":
+        "Frais + glissement : simulation {paper:.2f} EUR | backtest {bt:.2f} EUR",
+    "USDC vs EUR over the period: {move:+.2%} (the backtest holds EUR as cash)":
+        "USDC face à l'EUR sur la période : {move:+.2%} (le backtest garde ses liquidités en EUR)",
+    "ℹ️ The paper run started before the freeze, with positions: the backtest starts in cash. "
+    "For a clean comparison: python -m bot.live reset-paper":
+        "ℹ️ La simulation a commencé avant le gel, avec des positions : le backtest part de liquidités. "
+        "Pour une comparaison propre : python -m bot.live reset-paper",
+    "⚠️ Large gap: check the bot or the backtest before using real money.":
+        "⚠️ Écart important : vérifier le bot ou le backtest avant d'engager de l'argent réel.",
+    "✅ Paper trading follows the backtest.": "✅ La simulation suit le backtest.",
+    "🔬 Paper vs backtest: {why}": "🔬 Simulation vs backtest : {why}",
+    "🔬 Paper vs backtest: failed ({error})": "🔬 Simulation vs backtest : échec ({error})",
+    "Paper trading vs backtest": "Simulation vs backtest",
     # Market-data alerts
     "📉 No new prices from Kraken for {minutes:.0f} min (last bar closed {last} UTC). "
     "Decisions and safety exits are on hold until prices come back.":

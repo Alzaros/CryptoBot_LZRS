@@ -442,14 +442,18 @@ class Bot:
         value = self.broker.value(self.prices)
         bar_close = self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
         self.history.append(bar_close, value, self.prices.get("BTC"))
-        self.price_history.append(bar_close, {c: self.prices[c] for c in self.cfg.coins if c in self.prices})
+        # The cash asset too (USDC): its EUR price explains part of any gap with the backtest.
+        recorded = [*self.cfg.coins, *([self.cfg.routing.cash] if self.cfg.routing.cash != "EUR" else [])]
+        self.price_history.append(bar_close, {c: self.prices[c] for c in recorded if c in self.prices})
         self.heartbeat.write_text(now.isoformat())
         (self.heartbeat.parent / "last_prices.json").write_text(
             json.dumps({"time": bar_close.isoformat(), "prices": self.prices}))
         if bar_close.hour == 0 and bar_close.minute == 0:
             self.notify.send(self.status_text())
-            if bar_close.dayofweek == 0:  # Monday 00:00 UTC
+            if bar_close.day_of_week == 0:  # Monday 00:00 UTC
                 self.notify.send(self.weekly_report(bar_close))
+                if not getattr(self.broker, "live", False):
+                    self.notify.send(self.comparison_text())
                 try:
                     self.send_chart(t("Weekly chart"))
                 except Exception:  # noqa: BLE001 - the chart is a bonus, never block the bot
@@ -555,6 +559,19 @@ class Bot:
                  maker=st["maker_share"], market=st["to_market"], n=st["orders"], fee=st["fee_rate"],
                  assumed=self.cfg.costs.fee_rate)
 
+    def comparison_text(self) -> str:
+        """Paper trading vs the backtest over the same period (bot/compare.py)."""
+        from bot.compare import compare, comparison_text, daily_bars
+
+        try:
+            c = compare(self.cfg, self.history.path.parent, daily_bars(self.market, self.cfg.coins))
+        except ValueError as e:
+            return t("🔬 Paper vs backtest: {why}", why=str(e))
+        except Exception as e:  # noqa: BLE001 - a report must never stop the bot
+            log.exception("Paper vs backtest comparison failed")
+            return t("🔬 Paper vs backtest: failed ({error})", error=type(e).__name__)
+        return comparison_text(c)
+
     def status_text(self) -> str:
         p = self.broker.p
         value = self.broker.value(self.prices) if self.prices else p.cash
@@ -608,6 +625,7 @@ class Bot:
         help_text = lambda: t("Commands (or use /menu for buttons):\n/status - portfolio and positions\n"
                               "/chart - portfolio curve vs BTC and the basket, and each coin\n"
                               "/report - performance over 7 days and since start, vs holding BTC\n"
+                              "/compare - paper trading vs backtest over the same period\n"
                               "/orders - last 10 orders\n"
                               "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to cash\n"
                               "/resume - trade again\n/lang - English / français\n/help - this message")
@@ -617,6 +635,7 @@ class Bot:
             "/chart": self.send_chart,
             "/orders": self.orders_text,
             "/report": lambda: self.weekly_report(now()),
+            "/compare": self.comparison_text,
             "/pause": lambda: self.control.pause(False, "manual (telegram)"),
             "/pause_eur": lambda: self.control.pause(True, "manual (telegram)"),
             "/resume": self.control.resume,

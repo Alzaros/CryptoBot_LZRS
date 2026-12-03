@@ -127,7 +127,7 @@ def curve_stats(curve: pd.Series) -> dict:
 def _add_benchmarks(result: BacktestResult, cfg: Config, o: np.ndarray, c: np.ndarray, keep: float) -> None:
     """References: buy at the start and never touch again (one order paid)."""
     times = result.equity.index
-    cap = cfg.backtest.initial_capital
+    cap = result.equity.iloc[0]  # starting capital
     first_buy = o[1] if len(o) > 1 else c[0]
     if "BTC" in cfg.coins:
         i = cfg.coins.index("BTC")
@@ -215,12 +215,16 @@ def run_backtest(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> Back
     return result
 
 
-def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame) -> BacktestResult:
+def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame, strategy=None,
+                         initial_capital: float | None = None) -> BacktestResult:
     """Backtest of weight-based strategies ("ensemble", "rotation"):
     partial positions in several coins at once.
 
     Same honesty rules: decide at the close, fill at the next open, fees +
     slippage on every traded amount.
+
+    strategy: an already warmed-up strategy (e.g. to replay the paper-trading
+    period, bot/compare.py); initial_capital overrides backtest.initial_capital.
     """
     from bot.emergency import EmergencyExit
     from bot.ensemble import EnsembleStrategy, needs_rebalance
@@ -244,11 +248,11 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame)
             stacklevel=2,
         )
 
-    strat = strat_cls(cfg)
+    strat = strategy or strat_cls(cfg)
     emergency = EmergencyExit(cfg)
     n_emergency = 0
     bar = pd.Timedelta(hours=cfg.bar_hours)
-    cash = cfg.backtest.initial_capital
+    cash = initial_capital or cfg.backtest.initial_capital
     qty = np.zeros(len(coins))
     peak = cash
     halted_at = None
