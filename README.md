@@ -198,6 +198,21 @@ the cheapest orders:
 - out of the market, the bot holds `routing.cash`: `EUR` (each exit is a
   taxable sale) or `USDC` (never touches EUR; the EUR/USD rate moves its value).
 
+### Where the money goes (current config: `cash: USDC`)
+
+The bot **never sells to EUR on its own**:
+
+| Situation | What happens |
+|---|---|
+| Strategy reduces a coin | swapped for another coin, or sold to **USDC** |
+| Drawdown guard, per-coin emergency exit | sold to **USDC** |
+| `/pause_eur` (or `pause --to-eur`) | everything sold to **USDC** (the name is historical) |
+| `/pause`, a bot restart, a VPS reboot or shutdown | **nothing is sold**, positions stay as they are |
+| No route to USDC at all (missing pair or price) | strategy rebalance: refused and reported on Telegram; safety exits only: EUR as a last resort |
+
+EUR held on the account (deposits) is only ever used to buy, which is not a
+taxable event in France. Withdrawing to EUR is left to you.
+
 ```bash
 python -m scripts.check_pairs                      # which pairs exist on Kraken
 python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv> <cpi.csv>
@@ -323,10 +338,11 @@ alerts, errors (at most one per hour) and a daily summary.
 
 Positions are saved on disk (and, in live mode, held on Kraken), so a reboot
 loses nothing: indicators are rebuilt from Kraken history at startup.
-If you prefer to be flat during maintenance:
+Stopping the bot or the VPS sells nothing. If you prefer to be out of the
+market during maintenance:
 
 ```bash
-python -m bot.live pause --to-eur   # sells everything at the next cycle (max 30 min)
+python -m bot.live pause --to-eur   # sells everything to the cash asset (USDC), max 30 min
 sudo apt update && sudo apt upgrade && sudo reboot
 python -m bot.live resume           # trading restarts at the next cycle
 ```
@@ -485,11 +501,13 @@ Back to paper: `MODE=paper` and restart.
   crash are cancelled before the next rebalance (orders placed by hand are
   never touched). A failed order does not stop the others: Telegram lists the
   failures and the rebalance is tried again at the next cycles (4 times).
-- No hidden sale to EUR: when the cash asset is not EUR, a strategy rebalance
-  that would sell to EUR (taxable) is refused and reported. Only the safety
-  exits (drawdown guard, emergency exit, `/pause_eur`) may fall back to EUR.
+- No hidden sale to EUR: when the cash asset is not EUR, the safety exits
+  (drawdown guard, emergency exit, `/pause_eur`) sell to USDC like everything
+  else. Only when no route to USDC exists (missing pair or price) does a
+  strategy rebalance get refused and reported, while a safety exit may then
+  fall back to EUR as a last resort.
 - Deposits and withdrawals change the account value: a withdrawal of 30% or
-  more looks like a crash to the drawdown guard and would sell everything.
+  more looks like a crash to the drawdown guard and would sell everything to USDC.
   Pause the bot (`/pause`) before moving money, then `/resume`.
 - `ensemble.btc_filter` (off): altcoins only when BTC's own trend is up.
   Compare before enabling:

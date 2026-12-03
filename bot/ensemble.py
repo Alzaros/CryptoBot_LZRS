@@ -15,7 +15,7 @@ Finer than all-or-nothing (100% BTC or 100% EUR):
 
 3. The budget is split equally between the coins of the basket.
    Target weight of a coin = (1 / n_coins) x score x volatility scale.
-   The rest stays in EUR.
+   The rest stays in the cash asset (routing.cash, e.g. USDC).
 
 4. To avoid paying fees for nothing, we only rebalance when the gap between
    the current and the target position exceeds a threshold (e.g. 15%).
@@ -71,7 +71,7 @@ class EnsembleStrategy:
         return self.hours_seen >= self.horizons_h.max()
 
     def target_weights(self) -> tuple[np.ndarray, str]:
-        """Target weight of each coin (sum <= 1, the rest in EUR)."""
+        """Target weight of each coin (sum <= 1, the rest in the cash asset)."""
         e = self.cfg.ensemble
         coins = self.cfg.coins
         n = len(coins)
