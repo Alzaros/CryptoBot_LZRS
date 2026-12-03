@@ -402,3 +402,32 @@ def test_failed_orders_are_retried_then_given_up(tmp_path):
         bot.market.advance()
         bot.step()
     assert len(calls) == Bot.MAX_RETRIES + 1  # first try + retries, then given up
+
+
+def test_emergency_exit_sells_to_usdc_not_eur(tmp_path):
+    """With USDC as cash, the emergency exit must not sell to EUR (taxable in France)."""
+    up = [100 * 1.001 ** i for i in range(48 * 10)]
+    crash = [up[-1] * (1 - 0.03 * k) for k in range(1, 11)]
+    closes = make_prices(up + crash + [crash[-1]] * 20)
+    closes["ETH"] = np.array(up + [up[-1]] * 30) * 0.05
+    cfg = Config(coins=COINS, strategy_type="ensemble",
+                 ensemble={"horizons_days": [1, 2], "decision_every_hours": 0.5, "rebalance_threshold": 0.1},
+                 risk={"max_drawdown": 0.9, "emergency_drop": 0.2}, routing={"cash": "USDC", "hubs": ["BTC", "USDC"]})
+    market = FakeMarket(closes)
+    market.price = lambda a: 0.92  # USDC in EUR
+    market.pairs = lambda: {("BTC", "EUR"), ("ETH", "EUR"), ("USDC", "EUR"), ("BTC", "USDC"), ("ETH", "USDC"),
+                            ("ETH", "BTC")}
+    bot = Bot(cfg, market, PaperBroker(cfg, tmp_path / "paper.json"), Notifier(token="", chat_id=""),
+              state_dir=tmp_path)
+    market.now_idx = len(up)
+    bot.warmup()
+    market.advance()
+    bot.step()
+    assert bot.broker.p.qty.get("BTC", 0) > 0
+    bot.cfg.ensemble.decision_every_hours = 24
+    bot.strategy.s.cfg = bot.cfg
+    sold = []
+    for _ in range(25):
+        market.advance()
+        sold += [f for f in bot.step() if f.side == "sell" and "emergency" in f.reason]
+    assert sold and all(f.coin == "BTC" and f.quote == "USDC" for f in sold)
