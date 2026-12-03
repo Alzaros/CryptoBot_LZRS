@@ -203,53 +203,60 @@ python -m scripts.check_pairs                      # which pairs exist on Kraken
 python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv> <cpi.csv>
 ```
 
-Results 2019-01 -> 2026-05, BTC/ETH/XRP/TRX (no SOL history in the free
-data), 0.40% fee + 0.10% slippage (0.20% on crypto/crypto pairs), flat tax
-30% each year on sales to EUR, everything sold to EUR at the end:
+Results 2021-01 -> 2026-05 (the free data stops in May 2026), BTC/ETH/XRP/TRX
+(no SOL history in the free data), 1000 EUR at the start, 0.40% fee + 0.10%
+slippage (0.20% on crypto/crypto pairs), flat tax 30% each year on sales to
+EUR, everything sold to EUR at the end:
 
 | Cash / orders | Before tax | Net after tax | Net, real (after inflation) | Max DD | Orders/yr |
 |---|---|---|---|---|---|
-| EUR, everything via EUR (before) | +951% | +574% | +473% (+27%/yr) | -36% | 28 |
-| EUR + direct swaps | +958% | +585% | +482% (+27%/yr) | -36% | 29 |
-| USDC + swaps (EUR/USD neutralised) | +920% | +644% | +532% (+29%/yr) | -36% | 33 |
-| USDC + swaps (real EUR/USD) | +931% | +652% | +539% (+29%/yr) | -37% | 33 |
-| BTC as cash (always in crypto) | +1738% | +1216% | +1018% (+39%/yr) | -76% | 24 |
-| Hold BTC | +1990% | +1393% | +1168% (+41%/yr) | -74% | 0 |
-| Hold EUR (cash) | 0% | 0% | -15% (-2%/yr) | 0% | 0 |
+| EUR, everything via EUR | +167% | +112% | +83% (+12%/yr) | -28% | 27 |
+| EUR + direct swaps | +168% | +114% | +84% (+12%/yr) | -28% | 28 |
+| **USDC + swaps (the bot)** | **+175%** | **+122%** | **+92% (+13%/yr)** | **-27%** | 32 |
+| USDC + swaps (EUR/USD neutralised) | +163% | +114% | +85% (+12%/yr) | -28% | 31 |
+| BTC as cash (always in crypto) | +215% | +151% | +116% (+15%/yr) | -76% | 24 |
+| Hold BTC | +173% | +121% | +91% (+13%/yr) | -74% | 0 |
+| Hold EUR (cash) | 0% | 0% | -14% (-3%/yr) | 0% | 0 |
+
+Since 2021 the bot ends level with holding BTC (+122% vs +121% net), but its
+worst fall is -27% instead of -74%: it sat out most of the 2022 crash. That is
+its point: a similar gain with far smaller drops, not a higher gain. Without
+TRX (BTC/ETH/XRP): +113% net, max DD -32%.
 
 "Real" = deflated by French consumer price inflation (World Bank yearly
-rates, github.com/datasets/cpi): +18% over the period. Inflation lowers
+rates, github.com/datasets/cpi): +16% over the period. Inflation lowers
 every option by the same factor, so the ranking does not change; it only
-shows what idle euros lose. On 2018-2026 BTC/ETH/XRP: EUR +272% real, USDC
-+328% real (EUR/USD neutralised), hold EUR -17%.
+shows what idle euros lose.
 
 Same strategy before tax: routing through an intermediary costs two orders,
 exactly like going through EUR, so it costs nothing extra; direct pairs save
 a little. The gain is the tax: with USDC it is paid once at the end instead
-of every year, so the whole capital keeps compounding (2018-2026 BTC/ETH/XRP:
-+413% net vs +347%).
+of every year, so the whole capital keeps compounding (BTC/ETH/XRP: +113% net
+vs +81% through EUR).
 
 ### Routing settings (real Kraken pairs)
 
 `python -m research.crypto_crypto_tune` (cash USDC, EUR/USD neutralised,
-30% flat tax, net after selling everything at the end). Real pairs from
-`check_pairs` (2026-12-02): every coin has /EUR and /USDC except TRX (no
-TRX/USDC, so TRX goes through BTC); ETH, SOL, XRP and TRX have /BTC.
+30% flat tax, net after selling everything at the end, 2021-01 -> 2026-05).
+Real pairs from `check_pairs` (2026-12-02): every coin has /EUR and /USDC
+except TRX (no TRX/USDC, so TRX goes through BTC); ETH, SOL, XRP and TRX have
+/BTC.
 
-| Setting | BTC/ETH/XRP/TRX 2019-26 | BTC/ETH/XRP 2018-26 |
+| Setting | BTC/ETH/XRP/TRX | BTC/ETH/XRP |
 |---|---|---|
-| **Current: swaps, hubs BTC/USDC, threshold 0.8 / n, slippage 0.2%** | **+644%** | **+413%** |
-| No swaps (everything through USDC) | +636% | +412% |
-| ETH as an extra hub | +644% | +413% |
-| Crypto/crypto slippage 0.1% / 0.4% | +650% / +633% | +414% / +413% |
-| Threshold 0.6 / n | +500% | +194% |
-| Threshold 0.95 / n | +433% | +397% |
+| **Current: swaps, hubs BTC/USDC, threshold 0.8 / n** | **+114%** | **+89%** |
+| No swaps (everything through USDC) | +113% | +89% |
+| ETH as an extra hub | +114% | +89% |
+| Crypto/crypto slippage 0.1% / 0.4% | +114% / +114% | +89% / +89% |
+| Threshold 0.6 / n | +237% (max DD -39%) | +90% (max DD -40%) |
+| Threshold 0.95 / n | +68% | +51% |
 
-The current settings are kept: direct swaps add a little, ETH as a hub adds
-nothing, and the threshold is the only setting that matters. Thresholds
-between 0.7 and 0.9 / n jump around without a clear trend (+471% to +715%
-on one period, +229% to +520% on the other), so 0.8 / n is kept rather than
-picking the luckiest value.
+Swaps and hubs barely matter; the threshold is the only setting that does.
+A lower threshold (0.6 / n) looks much better on 2021-2026 with 4 coins, but
+on earlier periods it was clearly worse (2019-2026: +500% vs +644%; 2018-2026
+on 3 coins: +194% vs +413%), it trades 2-3 times more and its drawdowns are
+deeper. Picking the best value of one period would be overfitting, so 0.8 / n
+is kept (and the settings are frozen, see below).
 
 ### Re-optimising for crypto/crypto (2026-12-02)
 
