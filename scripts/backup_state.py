@@ -50,7 +50,7 @@ def main() -> None:
         from bot.notifier import Notifier
 
         load_env()
-        ok = Notifier().send_document(out.read_bytes(), out.name, "KrakenBot state backup")
+        ok = Notifier().send_document(out.read_bytes(), out.name, "CryptoBot_LZRS state backup")
         print("Sent to Telegram" if ok else "Could not send it to Telegram")
 
 

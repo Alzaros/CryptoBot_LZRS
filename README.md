@@ -1,7 +1,11 @@
-# KrakenBot
+# CryptoBot_LZRS
 
-A personal crypto trading bot for Kraken (spot only, no leverage), built
-around **honest backtesting** before any live trading.
+A personal crypto trading bot **built for the [Kraken](https://www.kraken.com)
+exchange** (Kraken Pro, spot only, no leverage), built around **honest
+backtesting** before any live trading.
+
+It only works with Kraken: live prices, order books, pairs, fees and orders
+all go through Kraken's API (via [ccxt](https://github.com/ccxt/ccxt)).
 
 > ⚠️ Personal, experimental project, shared as is. Not financial advice.
 > Crypto trading can lose all the capital involved. Only use money you can
@@ -84,8 +88,8 @@ tests/                   automated tests (python -m pytest)
 ## Install
 
 ```bash
-git clone https://github.com/Alzaros/KrakenBot.git
-cd KrakenBot
+git clone https://github.com/Alzaros/CryptoBot_LZRS.git KrakenBot
+cd KrakenBot                   # the systemd units expect ~/KrakenBot
 python3 -m venv .venv          # on Debian: sudo apt install python3-venv
 source .venv/bin/activate
 pip install -r requirements.txt

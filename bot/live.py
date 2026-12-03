@@ -467,7 +467,7 @@ class Bot:
 
         prices = self.price_history.load()
         prices = prices[[c for c in self.cfg.coins if c in prices]] if len(prices) else None
-        self.notify.send_photo(equity_chart_png(h, title=f"KrakenBot [{self.mode}]", prices=prices), caption)
+        self.notify.send_photo(equity_chart_png(h, title=f"CryptoBot_LZRS [{self.mode}]", prices=prices), caption)
         return None
 
     def orders_text(self, n: int = 10) -> str:
@@ -581,7 +581,7 @@ class Bot:
         p = self.broker.p
         value = self.broker.value(self.prices) if self.prices else p.cash
         perf = value / p.start_value - 1 if p.start_value else 0.0
-        lines = [t("📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})",
+        lines = [t("📊 CryptoBot_LZRS [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})",
                    value=value, perf=perf, date=p.started_at[:10], mode=self.mode),
                  t("Peak {peak:.2f} EUR | drawdown {dd:+.1%}", peak=p.peak, dd=value / p.peak - 1 if p.peak else 0.0),
                  f"EUR: {p.cash:.2f}"]
@@ -670,7 +670,7 @@ class Bot:
                                date=f"{since:%Y-%m-%d}"))
         self.commands = TelegramCommands(self.notify, self.telegram_handlers())
         threading.Thread(target=self.commands.run_forever, daemon=True, name="telegram").start()
-        self.notify.send(t("🤖 KrakenBot started [{mode}], strategy '{strategy}' on {coins}\n",
+        self.notify.send(t("🤖 CryptoBot_LZRS started [{mode}], strategy '{strategy}' on {coins}\n",
                            mode=self.mode, strategy=self.cfg.strategy_type, coins=", ".join(self.cfg.coins)) + self.status_text())
         last_error_alert = 0.0
         while True:
@@ -680,7 +680,7 @@ class Bot:
             except Exception as e:  # noqa: BLE001 - keep running, alert at most once an hour
                 log.exception("Cycle failed")
                 if time.time() - last_error_alert > 3600:
-                    self.notify.send(t("⚠️ KrakenBot error: {error}. The bot keeps running; see logs/bot.log",
+                    self.notify.send(t("⚠️ CryptoBot_LZRS error: {error}. The bot keeps running; see logs/bot.log",
                                        error=type(e).__name__))
                     last_error_alert = time.time()
 

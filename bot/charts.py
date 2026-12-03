@@ -17,7 +17,7 @@ COIN_COLORS = {"BTC": "#f59e0b", "ETH": "#6366f1", "SOL": "#14b8a6", "XRP": "#64
 OTHER_COLORS = ["#a855f7", "#22c55e", "#ec4899", "#0ea5e9", "#84cc16"]
 
 
-def equity_chart_png(history: pd.DataFrame, title: str = "KrakenBot [PAPER]",
+def equity_chart_png(history: pd.DataFrame, title: str = "CryptoBot_LZRS [PAPER]",
                      prices: pd.DataFrame | None = None) -> bytes:
     """history: index = time, columns 'value' and 'btc' (BTC price, may be empty).
     prices: optional, index = time, one column per coin of the basket."""
