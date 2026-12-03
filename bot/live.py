@@ -6,8 +6,10 @@ Commands:
     python -m bot.live run               # start the bot (systemd runs this)
     python -m bot.live status            # portfolio, weights, P&L
     python -m bot.live pause             # stop trading, keep positions (e.g. before a VPS update)
-    python -m bot.live pause --to-eur    # stop trading AND sell everything to EUR
+    python -m bot.live pause --to-eur    # stop trading AND sell everything to the cash asset (USDC)
     python -m bot.live resume            # trade again (also clears a drawdown-guard pause)
+    python -m bot.live reset-paper       # paper only: archive the simulated portfolio, start again
+                                         # from backtest.initial_capital (stop the service first)
 
 Paper and live keep separate state: state/ for paper, state/live/ for live
 (portfolio bookkeeping, equity history, pause file...). The commands above
@@ -17,7 +19,8 @@ How a cycle works (every 30 minutes, just after the bar closes):
   1. Fetch the newly closed 30-minute bars from Kraken (public API).
   2. Update the strategy indicators (same code as the backtest).
   3. Drawdown guard: if the portfolio is X% below its peak, sell everything
-     to EUR, pause, and alert on Telegram.
+     to the cash asset (routing.cash, USDC by default), pause, and alert on
+     Telegram. Same for the per-coin emergency exit, coin by coin.
   4. At decision time (e.g. midnight UTC for a daily strategy), compute the
      target weights and rebalance if the gap is worth the fees.
   5. Save the state. A daily summary is sent on Telegram at midnight UTC.
@@ -40,12 +43,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from bot.broker import PaperBroker
+from bot import alerts
+from bot.broker import PaperBroker, execution_stats
 from bot.config import Config, load_config
 from bot.emergency import EmergencyExit
+from bot.freeze import Freeze
 from bot.ensemble import needs_rebalance
 from bot.i18n import LanguageFile, t
+from bot.ledger import Ledger
 from bot.notifier import Notifier
+from bot.reconcile import PAUSE_REASON as MISMATCH, Reconciler
 
 log = logging.getLogger("krakenbot")
 
@@ -113,7 +120,9 @@ class Control:
     def resume(self) -> str:
         was = self.read()
         # After a drawdown-guard pause, restart the peak from the current value.
-        self.write(paused=False, reset_peak=bool(was.get("reason") == "drawdown guard"))
+        # After a balance mismatch (deposit, withdrawal...): accept the new balances.
+        self.write(paused=False, reset_peak=was.get("reason") in ("drawdown guard", MISMATCH),
+                   accept_balances=was.get("reason") == MISMATCH)
         return t("▶️ Resumed: trading restarts at the next cycle.")
 
     def read(self) -> dict:
@@ -201,6 +210,12 @@ class Bot:
         self.heartbeat = Path(state_dir) / "heartbeat"
         self.strategy = StrategyAdapter(cfg)
         self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
+        self.freeze = Freeze(cfg, state_dir)
+        self.reconciler = Reconciler(state_dir)
+        self.stale_alert = alerts.Incident(Path(state_dir) / "alert_stale_prices", notifier)
+        self.usdc_alert = alerts.Incident(Path(state_dir) / "alert_usdc_peg", notifier)
+        self._recent_closes: list[dict] = []
+        self.ledger = Ledger(Path(state_dir) / "fills.csv", "live" if getattr(broker, "live", False) else "paper")
         self.last_bar: pd.Timestamp | None = None
         self.last_decision: dict | None = None
         self.prices: dict[str, float] = {}
@@ -254,6 +269,9 @@ class Bot:
         bars = _align({c: self.market.closed_bars(c, self.cfg.timeframe, 50) for c in coins}, coins)
         bars = bars[bars.index > self.last_bar] if self.last_bar is not None else bars
         if bars.empty:
+            # Alive but no new prices: say so (the watchdog only sees a dead bot).
+            self.heartbeat.write_text(now.isoformat())
+            self._check_prices(now)
             return []
         decision_due = False
         for ts, row in bars.iterrows():
@@ -264,13 +282,70 @@ class Bot:
             decision_due |= self.strategy.is_decision_bar
         self.last_bar = bars.index[-1]
         self.prices = bars.iloc[-1].to_dict()
+        self._recent_closes = (self._recent_closes + [r.to_dict() for _, r in bars.iterrows()])[-alerts.FROZEN_BARS:]
+        self._check_prices(now)
         # Remembered before anything can fail below: the bars are consumed now.
         if decision_due:
             self._pending_decision, self._failed_trades = True, 0
         self._update_extra_prices()
-        fills = self._decide(now, self._pending_decision)
+        self._reconcile(now)
+        try:
+            fills = self._decide(now, self._pending_decision)
+        finally:  # even if an order failed half-way: the bot's own orders are not a mismatch
+            self._save_balances(now)
         self._after_cycle(now)
         return fills
+
+    # --- Market-data alerts ----------------------------------------------------------
+    def _check_prices(self, now: pd.Timestamp) -> None:
+        """Stale Kraken prices and USDC de-peg (bot/alerts.py). Never blocks a cycle."""
+        try:
+            last_close = None if self.last_bar is None else self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
+            self.stale_alert.update(alerts.stale_problem(last_close, now, self._recent_closes),
+                                    t("✅ Kraken prices are updating again."))
+            if self.cfg.routing.cash == "USDC" or self.broker.p.qty.get("USDC"):
+                usd = self.market.usd_price("USDC") if hasattr(self.market, "usd_price") else None
+                self.usdc_alert.update(alerts.usdc_problem(usd), t("✅ USDC is back above {limit:.2f} $.",
+                                                                   limit=alerts.USDC_MIN_USD))
+        except Exception:  # noqa: BLE001 - a monitoring failure must not stop trading
+            log.warning("Price checks failed", exc_info=True)
+
+    # --- Reconciliation (live only) -------------------------------------------------
+    def _reconcile(self, now: pd.Timestamp) -> None:
+        """Compare Kraken's balances with those the bot ended its last cycle
+        with. A change the bot did not make pauses it (bot/reconcile.py)."""
+        if not getattr(self.broker, "live", False):
+            return
+        balances = self.broker.balances()
+        ctl = self.control.read()
+        if ctl.get("accept_balances"):  # /resume after a mismatch
+            flow = self.reconciler.external_flow(balances, self.prices)
+            self.broker.p.start_value += flow
+            self.broker.save()
+            self.reconciler.save(balances, now.isoformat())
+            self.control.write(**{**ctl, "accept_balances": False})
+            log.info("Balance change accepted: %+.2f EUR added to the start value", flow)
+            return
+        if ctl.get("reason") == MISMATCH and ctl.get("paused"):
+            return  # already reported, waiting for /resume
+        diffs = self.reconciler.differences(balances, self.prices)
+        if not diffs:
+            return
+        lines = "\n".join(f"{a}: {dq:+.8g} ({eur:+.2f} EUR)" for a, (dq, eur) in diffs.items())
+        log.warning("Balance mismatch: %s", diffs)
+        self.control.write(paused=True, to_eur=False, reason=MISMATCH)
+        self.notify.send(t("🛑 [{mode}] Kraken balances changed without an order from the bot:\n{lines}\n"
+                           "Bot paused, positions kept. A deposit or a withdrawal? Send /resume to accept the new "
+                           "balances. Otherwise check the orders and the history on Kraken first.",
+                           mode=self.mode, lines=lines))
+
+    def _save_balances(self, now: pd.Timestamp) -> None:
+        if not getattr(self.broker, "live", False):
+            return
+        ctl = self.control.read()
+        if ctl.get("reason") == MISMATCH and ctl.get("paused"):
+            return  # keep the old reference until the change is accepted
+        self.reconciler.save(self.broker.balances(), now.isoformat())
 
     def _update_extra_prices(self) -> None:
         """EUR price of the assets outside the basket that the bot may hold:
@@ -367,18 +442,22 @@ class Bot:
         value = self.broker.value(self.prices)
         bar_close = self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
         self.history.append(bar_close, value, self.prices.get("BTC"))
-        self.price_history.append(bar_close, {c: self.prices[c] for c in self.cfg.coins if c in self.prices})
+        # The cash asset too (USDC): its EUR price explains part of any gap with the backtest.
+        recorded = [*self.cfg.coins, *([self.cfg.routing.cash] if self.cfg.routing.cash != "EUR" else [])]
+        self.price_history.append(bar_close, {c: self.prices[c] for c in recorded if c in self.prices})
         self.heartbeat.write_text(now.isoformat())
         (self.heartbeat.parent / "last_prices.json").write_text(
             json.dumps({"time": bar_close.isoformat(), "prices": self.prices}))
         if bar_close.hour == 0 and bar_close.minute == 0:
             self.notify.send(self.status_text())
-            if bar_close.dayofweek == 0:  # Monday 00:00 UTC
-                self.notify.send(self.weekly_report(bar_close))
-                try:
-                    self.send_chart(t("Weekly chart"))
-                except Exception:  # noqa: BLE001 - the chart is a bonus, never block the bot
-                    log.exception("Weekly chart failed")
+        r = self.cfg.reports
+        local = bar_close.tz_convert(r.timezone)
+        if local.day_of_week == r.weekly_day and local.hour == r.weekly_hour and local.minute == 0:
+            self.notify.send(self.weekly_report(bar_close, with_comparison=True))
+            try:
+                self.send_chart(t("Weekly chart"))
+            except Exception:  # noqa: BLE001 - the chart is a bonus, never block the bot
+                log.exception("Weekly chart failed")
 
     def send_chart(self, caption: str = "") -> str | None:
         h = self.history.load()
@@ -398,47 +477,66 @@ class Bot:
         lines = [t("🧾 Last {n} orders [{mode}]", n=len(fills), mode=self.mode)]
         for f in fills:
             icon = "🟢" if f["side"] == "buy" else "🔴"
-            lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {_fill_text(f)}")
+            how = "" if f.get("maker_share") is None else (" [maker]" if f["maker_share"] >= 0.999 else
+                                                         f" [maker {f['maker_share']:.0%}]")
+            lines.append(f"{icon} {f['time'][:16].replace('T', ' ')} {_fill_text(f)}{how}")
+        if any(f.get("maker_share") is not None for f in self.broker.p.fills):
+            lines.append(self.execution_text())
         return "\n".join(lines)
 
-    def weekly_report(self, at: pd.Timestamp) -> str:
-        """Performance over the last 7 days and since start, vs holding BTC."""
+    def weekly_report(self, at: pd.Timestamp, with_comparison: bool = False) -> str:
+        """One Telegram message, in sections: performance vs holding BTC, the
+        coins, the orders, paper vs backtest (scheduled report) and the freeze."""
         h = self.history.load()
         if len(h) < 2:
             return t("📅 Weekly report: not enough history yet.")
-        last = h.iloc[-1]
-        week = h[h.index <= at - pd.Timedelta(days=7)]
-        ref = week.iloc[-1] if len(week) else h.iloc[0]
-        first = h.iloc[0]
-        lines = [t("📅 Weekly report [{mode}] - {value:.2f} EUR", value=last["value"], mode=self.mode)]
+        week_ago = at - pd.Timedelta(days=7)
+        last, first = h.iloc[-1], h.iloc[0]
+        past = h[h.index <= week_ago]
+        ref = past.iloc[-1] if len(past) else first
 
-        def line(label, a, b):
+        def perf(label, a, b):
             bot_ret = b["value"] / a["value"] - 1
-            txt = t("{label}: bot {bot:+.1%}", label=label, bot=bot_ret)
             if pd.notna(a.get("btc")) and pd.notna(b.get("btc")):
                 btc_ret = b["btc"] / a["btc"] - 1
-                txt += t(" | hold BTC {btc:+.1%} | gap {gap:+.1%}", btc=btc_ret, gap=bot_ret - btc_ret)
-            return txt
+                return t("• {label}: bot {bot:+.1%} · BTC {btc:+.1%} (gap {gap:+.1%})",
+                         label=label, bot=bot_ret, btc=btc_ret, gap=bot_ret - btc_ret)
+            return t("• {label}: bot {bot:+.1%}", label=label, bot=bot_ret)
 
-        lines.append(line(t("Last 7 days"), ref, last))
-        lines.append(line(t("Since {date}", date=f"{h.index[0]:%Y-%m-%d}"), first, last))
         dd = (h["value"] / h["value"].cummax() - 1).min()
-        n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= at - pd.Timedelta(days=7))
-        lines.append(t("Max drawdown so far {dd:+.1%} | orders this week: {n}", dd=dd, n=n_orders))
+        sections = [
+            t("📅 Weekly report [{mode}] · {value:.2f} EUR", value=last["value"], mode=self.mode),
+            "\n".join([t("📈 Performance"), perf(t("7 days"), ref, last),
+                       perf(t("Since {date}", date=f"{h.index[0]:%d/%m/%Y}"), first, last),
+                       t("• Max drawdown: {dd:+.1%}", dd=dd)]),
+        ]
         prices = self.price_history.load()
         if len(prices) >= 2:
-            past = prices[prices.index <= at - pd.Timedelta(days=7)]
-            ref = past.iloc[-1] if len(past) else prices.iloc[0]
-            moves = [f"{c} {prices[c].iloc[-1] / ref[c] - 1:+.1%}" for c in self.cfg.coins
-                     if c in prices and pd.notna(ref[c]) and pd.notna(prices[c].iloc[-1])]
+            past_p = prices[prices.index <= week_ago]
+            ref_p = past_p.iloc[-1] if len(past_p) else prices.iloc[0]
+            moves = [f"{c} {prices[c].iloc[-1] / ref_p[c] - 1:+.1%}" for c in self.cfg.coins
+                     if c in prices and pd.notna(ref_p[c]) and pd.notna(prices[c].iloc[-1])]
             if moves:
-                lines.append(t("Coins over 7 days: ") + ", ".join(moves))
-        return "\n".join(lines)
+                sections.append(t("🪙 Coins over 7 days") + "\n" + " · ".join(moves))
+        n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= week_ago)
+        sections.append("\n".join([t("🧾 Orders this week: {n}", n=n_orders), self.execution_text(week_ago)]))
+        if with_comparison and not getattr(self.broker, "live", False):
+            sections.append(self.comparison_text())
+        since = self.freeze.since()
+        if since is not None:
+            sections.append(t("🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)",
+                              date=f"{since:%d/%m/%Y}", weeks=max(0.0, (at - since).total_seconds() / (7 * 86400))))
+        return "\n\n".join(sections)
 
     MAX_RETRIES = 4  # a failed rebalance is retried at the next cycles (30 min apart)
 
     def _trade(self, target: np.ndarray, reason: str, now: pd.Timestamp) -> list:
+        value_before = self.broker.value(self.prices)
         fills = self.broker.rebalance(target, self.prices, reason, now, self._min_amounts)
+        try:
+            self.ledger.append([asdict(f) for f in fills], value_before)
+        except Exception:  # noqa: BLE001 - the record must never stop trading; the portfolio file has the fills too
+            log.exception("Could not write the orders to the ledger")
         if fills:
             lines = [f"{'🟢' if f.side == 'buy' else '🔴'} {_fill_text(asdict(f))}" for f in fills]
             self.notify.send(t("[{mode}] {reason}\n", reason=reason, mode=self.mode) + "\n".join(lines) +
@@ -456,6 +554,29 @@ class Bot:
         return fills
 
     # --- Reporting -------------------------------------------------------------
+    def execution_text(self, since: pd.Timestamp | None = None) -> str:
+        """Maker fill rate of the real orders (the backtests assume maker fees)."""
+        st = execution_stats(self.broker.p.fills, since)
+        if st is None:
+            return t("⚙️ Fills: simulated orders (maker fee assumed)")
+        return t("⚙️ Fills: {maker:.0%} maker · {market}/{n} orders ended at market · "
+                 "fees {fee:.2%} (backtest {assumed:.2%})",
+                 maker=st["maker_share"], market=st["to_market"], n=st["orders"], fee=st["fee_rate"],
+                 assumed=self.cfg.costs.fee_rate)
+
+    def comparison_text(self) -> str:
+        """Paper trading vs the backtest over the same period (bot/compare.py)."""
+        from bot.compare import compare, comparison_text, daily_bars
+
+        try:
+            c = compare(self.cfg, self.history.path.parent, daily_bars(self.market, self.cfg.coins))
+        except ValueError as e:
+            return t("🔬 Paper vs backtest: {why}", why=str(e))
+        except Exception as e:  # noqa: BLE001 - a report must never stop the bot
+            log.exception("Paper vs backtest comparison failed")
+            return t("🔬 Paper vs backtest: failed ({error})", error=type(e).__name__)
+        return comparison_text(c)
+
     def status_text(self) -> str:
         p = self.broker.p
         value = self.broker.value(self.prices) if self.prices else p.cash
@@ -509,6 +630,7 @@ class Bot:
         help_text = lambda: t("Commands (or use /menu for buttons):\n/status - portfolio and positions\n"
                               "/chart - portfolio curve vs BTC and the basket, and each coin\n"
                               "/report - performance over 7 days and since start, vs holding BTC\n"
+                              "/compare - paper trading vs backtest over the same period\n"
                               "/orders - last 10 orders\n"
                               "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to cash\n"
                               "/resume - trade again\n/lang - English / français\n/help - this message")
@@ -518,6 +640,7 @@ class Bot:
             "/chart": self.send_chart,
             "/orders": self.orders_text,
             "/report": lambda: self.weekly_report(now()),
+            "/compare": self.comparison_text,
             "/pause": lambda: self.control.pause(False, "manual (telegram)"),
             "/pause_eur": lambda: self.control.pause(True, "manual (telegram)"),
             "/resume": self.control.resume,
@@ -540,6 +663,11 @@ class Bot:
         from bot.notifier import TelegramCommands
 
         self.warmup()
+        since, changed = self.freeze.check()
+        if changed:
+            self.notify.send(t("🧊 config.yaml changed: the paper-trading observation restarts today ({date}). "
+                               "Every change resets the 4-6 weeks needed to judge the strategy.",
+                               date=f"{since:%Y-%m-%d}"))
         self.commands = TelegramCommands(self.notify, self.telegram_handlers())
         threading.Thread(target=self.commands.run_forever, daemon=True, name="telegram").start()
         self.notify.send(t("🤖 KrakenBot started [{mode}], strategy '{strategy}' on {coins}\n",
@@ -630,10 +758,29 @@ def make_broker(cfg: Config, mode: str, state_dir: Path):
     return KrakenBroker(cfg, ex, state_dir / "live_portfolio.json")
 
 
+# Paper files that describe one simulated run. Prices, language and the
+# heartbeat are kept: they don't depend on the run.
+PAPER_RUN_FILES = ("paper_portfolio.json", "equity.csv", "fills.csv", "emergency.json", "control.json",
+                   "freeze.json", "last_decision", "reconcile.json")
+
+
+def reset_paper(state: Path, now: pd.Timestamp | None = None) -> Path:
+    """Move the files of the current paper run to state/archive/<date>/: the
+    next start is a fresh simulated portfolio (e.g. at the config freeze, so
+    that paper trading and the backtest start from the same point)."""
+    now = now or pd.Timestamp.now(tz="UTC")
+    dest = state / "archive" / f"paper-{now:%Y%m%d-%H%M%S}"
+    dest.mkdir(parents=True, exist_ok=True)
+    for name in PAPER_RUN_FILES:
+        if (state / name).exists():
+            (state / name).replace(dest / name)
+    return dest
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("command", choices=["run", "status", "pause", "resume"])
-    p.add_argument("--to-eur", action="store_true", help="pause: also sell everything to EUR")
+    p.add_argument("command", choices=["run", "status", "pause", "resume", "reset-paper"])
+    p.add_argument("--to-eur", action="store_true", help="pause: also sell everything to the cash asset (routing.cash, e.g. USDC); the flag name is historical")
     p.add_argument("--config", default="config.yaml")
     args = p.parse_args()
 
@@ -649,6 +796,13 @@ def main() -> None:
         return
     if args.command == "resume":
         print(control.resume())
+        return
+    if args.command == "reset-paper":
+        if mode != "paper":
+            sys.exit("reset-paper only works with MODE=paper: the live portfolio is the real Kraken account")
+        dest = reset_paper(state)
+        print(f"Previous paper run archived in {dest}. Start the bot again: it starts from "
+              f"{cfg.backtest.initial_capital:.0f} EUR in cash, with the settings frozen from now on.")
         return
 
     from bot.market import KrakenMarket

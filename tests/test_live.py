@@ -207,8 +207,8 @@ def test_weekly_report_and_history(tmp_path):
     h = bot.history.load()
     assert len(h) == 20 and h["btc"].notna().all()
     report = bot.weekly_report(h.index[-1])
-    assert "hold BTC" in report and "bot" in report
-    assert "Coins over 7 days: BTC" in report
+    assert "📈 Performance" in report and "· BTC" in report and "bot" in report
+    assert "🪙 Coins over 7 days\nBTC" in report
     prices = bot.price_history.load()
     assert len(prices) == 20 and set(prices.columns) == set(bot.cfg.coins)
     assert bot.heartbeat.exists()
@@ -402,3 +402,100 @@ def test_failed_orders_are_retried_then_given_up(tmp_path):
         bot.market.advance()
         bot.step()
     assert len(calls) == Bot.MAX_RETRIES + 1  # first try + retries, then given up
+
+
+def test_emergency_exit_sells_to_usdc_not_eur(tmp_path):
+    """With USDC as cash, the emergency exit must not sell to EUR (taxable in France)."""
+    up = [100 * 1.001 ** i for i in range(48 * 10)]
+    crash = [up[-1] * (1 - 0.03 * k) for k in range(1, 11)]
+    closes = make_prices(up + crash + [crash[-1]] * 20)
+    closes["ETH"] = np.array(up + [up[-1]] * 30) * 0.05
+    cfg = Config(coins=COINS, strategy_type="ensemble",
+                 ensemble={"horizons_days": [1, 2], "decision_every_hours": 0.5, "rebalance_threshold": 0.1},
+                 risk={"max_drawdown": 0.9, "emergency_drop": 0.2}, routing={"cash": "USDC", "hubs": ["BTC", "USDC"]})
+    market = FakeMarket(closes)
+    market.price = lambda a: 0.92  # USDC in EUR
+    market.pairs = lambda: {("BTC", "EUR"), ("ETH", "EUR"), ("USDC", "EUR"), ("BTC", "USDC"), ("ETH", "USDC"),
+                            ("ETH", "BTC")}
+    bot = Bot(cfg, market, PaperBroker(cfg, tmp_path / "paper.json"), Notifier(token="", chat_id=""),
+              state_dir=tmp_path)
+    market.now_idx = len(up)
+    bot.warmup()
+    market.advance()
+    bot.step()
+    assert bot.broker.p.qty.get("BTC", 0) > 0
+    bot.cfg.ensemble.decision_every_hours = 24
+    bot.strategy.s.cfg = bot.cfg
+    sold = []
+    for _ in range(25):
+        market.advance()
+        sold += [f for f in bot.step() if f.side == "sell" and "emergency" in f.reason]
+    assert sold and all(f.coin == "BTC" and f.quote == "USDC" for f in sold)
+
+
+def test_reconciliation_pauses_on_a_deposit_and_resume_accepts_it(tmp_path):
+    from bot.kraken_broker import KrakenBroker
+    from tests.test_kraken_broker import FakeExchange
+
+    closes = make_prices(np.linspace(100, 200, 400))
+    cfg = Config(coins=COINS, strategy_type="ensemble",
+                 ensemble={"horizons_days": [1, 2], "decision_every_hours": 0.5, "rebalance_threshold": 0.1},
+                 costs={"limit_order_wait_s": 1})
+    ex = FakeExchange(limit_fills=True)
+    broker = KrakenBroker(cfg, ex, tmp_path / "live.json", sleep=lambda s: None, poll_s=0, balance_ttl_s=0)
+    sent = []
+    notifier = Notifier(token="", chat_id="")
+    notifier.send = lambda text, **k: sent.append(text)
+    bot = Bot(cfg, FakeMarket(closes), broker, notifier, state_dir=tmp_path)
+    bot.warmup()
+    for _ in range(3):  # the bot's own orders are never a mismatch
+        bot.market.advance()
+        bot.step()
+    assert not bot.control.read().get("paused")
+    start = broker.p.start_value
+    ex.balance["EUR"] = ex.balance.get("EUR", 0) + 100  # deposit made on Kraken
+    bot.market.advance()
+    bot.step()
+    ctl = bot.control.read()
+    assert ctl["paused"] and ctl["reason"] == "balance mismatch"
+    assert any("EUR: +100" in m for m in sent)
+    n_alerts = len(sent)
+    bot.market.advance()
+    bot.step()
+    assert len(sent) == n_alerts  # one alert per incident
+    bot.control.resume()
+    bot.market.advance()
+    bot.step()
+    assert not bot.control.read().get("paused")
+    assert abs(broker.p.start_value - (start + 100)) < 1e-6  # the deposit is not counted as a gain
+    bot.market.advance()
+    bot.step()
+    assert not bot.control.read().get("paused")
+
+
+def test_no_reconciliation_in_paper_mode(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    bot.market.advance()
+    bot.step()
+    assert not (tmp_path / "reconcile.json").exists()
+
+
+def test_weekly_report_on_monday_9am_paris_time(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    for _ in range(3):
+        bot.market.advance()
+        bot.step()
+    sent = []
+    bot.notify.send = lambda text, **k: sent.append(text)
+    bot.send_chart = lambda caption="": sent.append("chart")
+    bot.comparison_text = lambda: "🔬 cmp"
+    winter = pd.Timestamp("2026-12-07 08:00", tz="UTC")  # Monday 9:00 in Paris (UTC+1)
+    summer = pd.Timestamp("2027-06-07 07:00", tz="UTC")  # Monday 9:00 in Paris (UTC+2)
+    for close in (winter, summer, pd.Timestamp("2026-12-07 00:00", tz="UTC")):
+        bot.last_bar = close - pd.Timedelta(minutes=30)
+        bot._after_cycle(close)
+    weekly = [m for m in sent if "Weekly report" in m]
+    assert len(weekly) == 2 and all("🔬 cmp" in m for m in weekly)
+    assert sent.count("chart") == 2

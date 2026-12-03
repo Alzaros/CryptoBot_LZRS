@@ -35,6 +35,10 @@ class Fill:
     fee: float       # EUR
     reason: str
     quote: str = "EUR"
+    # Live orders only: share of the quantity filled by the post-only limit
+    # orders (maker fee); the rest went through the market-order fallback
+    # (taker fee, twice as much). None = simulated order (maker assumed).
+    maker_share: float | None = None
 
 
 @dataclass
@@ -46,6 +50,24 @@ class PaperPortfolio:
     started_at: str
     last_trade_time: str | None = None
     fills: list[dict] = field(default_factory=list)
+
+
+def execution_stats(fills: list[dict], since: pd.Timestamp | None = None) -> dict | None:
+    """How real orders were filled: maker (limit) vs taker (market fallback).
+    The backtests assume the maker fee on every order: a high share of market
+    orders makes real results worse than the backtest. None if no real order."""
+    real = [f for f in fills if f.get("maker_share") is not None
+            and (since is None or pd.Timestamp(f["time"]) >= since)]
+    if not real:
+        return None
+    value = sum(f["value"] for f in real)
+    maker_value = sum(f["value"] * f["maker_share"] for f in real)
+    return {
+        "orders": len(real),
+        "maker_share": maker_value / value if value else 0.0,     # by traded value
+        "to_market": sum(1 for f in real if f["maker_share"] < 0.999),  # orders that needed the fallback
+        "fee_rate": sum(f["fee"] for f in real) / value if value else 0.0,  # fees really paid
+    }
 
 
 def default_pairs(cfg: Config) -> set[Pair]:

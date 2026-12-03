@@ -58,14 +58,7 @@ FR = {
         "📈 Pas encore assez d'historique pour un graphique (un point toutes les 30 minutes).",
     # Weekly report
     "📅 Weekly report: not enough history yet.": "📅 Bilan de la semaine : pas encore assez d'historique.",
-    "📅 Weekly report [{mode}] - {value:.2f} EUR": "📅 Bilan de la semaine [{mode}] - {value:.2f} EUR",
-    "{label}: bot {bot:+.1%}": "{label} : bot {bot:+.1%}",
-    " | hold BTC {btc:+.1%} | gap {gap:+.1%}": " | garder du BTC {btc:+.1%} | écart {gap:+.1%}",
-    "Last 7 days": "7 derniers jours",
     "Since {date}": "Depuis le {date}",
-    "Max drawdown so far {dd:+.1%} | orders this week: {n}":
-        "Pire chute jusqu'ici {dd:+.1%} | ordres cette semaine : {n}",
-    "Coins over 7 days: ": "Cryptos sur 7 jours : ",
     # Status
     "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})":
         "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} depuis le {date})",
@@ -85,12 +78,14 @@ FR = {
     "Commands (or use /menu for buttons):\n/status - portfolio and positions\n"
     "/chart - portfolio curve vs BTC and the basket, and each coin\n"
     "/report - performance over 7 days and since start, vs holding BTC\n"
+    "/compare - paper trading vs backtest over the same period\n"
     "/orders - last 10 orders\n"
     "/pause - stop trading, keep positions\n/pause_eur - stop trading and sell to cash\n"
     "/resume - trade again\n/lang - English / français\n/help - this message":
         "Commandes (ou /menu pour les boutons) :\n/status - portefeuille et positions\n"
         "/chart - courbe du portefeuille vs BTC et le panier, et chaque crypto\n"
         "/report - performance sur 7 jours et depuis le début, vs garder du BTC\n"
+        "/compare - simulation vs backtest sur la même période\n"
         "/orders - 10 derniers ordres\n"
         "/pause - arrêter de trader, garder les positions\n/pause_eur - arrêter et tout vendre en liquidités\n"
         "/resume - reprendre\n/lang - English / français\n/help - ce message",
@@ -134,6 +129,69 @@ FR = {
         "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
         "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
     "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    # Weekly report
+    "📅 Weekly report [{mode}] · {value:.2f} EUR": "📅 Bilan de la semaine [{mode}] · {value:.2f} EUR",
+    "📈 Performance": "📈 Performance",
+    "• {label}: bot {bot:+.1%} · BTC {btc:+.1%} (gap {gap:+.1%})":
+        "• {label} : bot {bot:+.1%} · BTC {btc:+.1%} (écart {gap:+.1%})",
+    "• {label}: bot {bot:+.1%}": "• {label} : bot {bot:+.1%}",
+    "7 days": "7 jours",
+    "• Max drawdown: {dd:+.1%}": "• Pire chute : {dd:+.1%}",
+    "🪙 Coins over 7 days": "🪙 Cryptos sur 7 jours",
+    "🧾 Orders this week: {n}": "🧾 Ordres cette semaine : {n}",
+    "⚙️ Fills: simulated orders (maker fee assumed)": "⚙️ Exécution : ordres simulés (frais maker supposés)",
+    "⚙️ Fills: {maker:.0%} maker · {market}/{n} orders ended at market · "
+    "fees {fee:.2%} (backtest {assumed:.2%})":
+        "⚙️ Exécution : {maker:.0%} en maker · {market}/{n} ordres finis au marché · "
+        "frais {fee:.2%} (backtest {assumed:.2%})",
+    # Paper vs backtest
+    "🔬 Paper vs backtest (since {start}, {days:.0f} days)":
+        "🔬 Simulation vs backtest (depuis le {start}, {days:.0f} jours)",
+    "• Performance: {paper:+.2%} vs {bt:+.2%} (gap {gap:+.2%})":
+        "• Performance : {paper:+.2%} vs {bt:+.2%} (écart {gap:+.2%})",
+    "• Max drawdown: {paper:+.1%} vs {bt:+.1%}": "• Pire chute : {paper:+.1%} vs {bt:+.1%}",
+    "• Rebalances: {paper} vs {bt} · orders: {po} vs {bo}":
+        "• Rééquilibrages : {paper} vs {bt} · ordres : {po} vs {bo}",
+    "• Fees + slippage: {paper:.2f} vs {bt:.2f} EUR": "• Frais + glissement : {paper:.2f} vs {bt:.2f} EUR",
+    "• USDC vs EUR: {move:+.2%} (the backtest holds EUR)": "• USDC face à l'EUR : {move:+.2%} (le backtest garde des EUR)",
+    "ℹ️ Paper run started before the freeze with positions: for a clean comparison, "
+    "python -m bot.live reset-paper":
+        "ℹ️ Simulation commencée avant le gel, avec des positions : pour une comparaison propre, "
+        "python -m bot.live reset-paper",
+    "⚠️ Large gap: check the bot or the backtest before using real money.":
+        "⚠️ Écart important : vérifier le bot ou le backtest avant d'engager de l'argent réel.",
+    "✅ Paper trading follows the backtest.": "✅ La simulation suit le backtest.",
+    "🔬 Paper vs backtest: {why}": "🔬 Simulation vs backtest : {why}",
+    "🔬 Paper vs backtest: failed ({error})": "🔬 Simulation vs backtest : échec ({error})",
+    "Paper trading vs backtest": "Simulation vs backtest",
+    # Market-data alerts
+    "📉 No new prices from Kraken for {minutes:.0f} min (last bar closed {last} UTC). "
+    "Decisions and safety exits are on hold until prices come back.":
+        "📉 Plus de nouveaux prix de Kraken depuis {minutes:.0f} min (dernière bougie close à {last} UTC). "
+        "Décisions et sorties d'urgence en attente jusqu'au retour des prix.",
+    "📉 Price of {coins} unchanged for {hours:.0f} h: Kraken data may be stuck.":
+        "📉 Prix de {coins} inchangé depuis {hours:.0f} h : les données Kraken sont peut-être bloquées.",
+    "✅ Kraken prices are updating again.": "✅ Les prix Kraken se mettent de nouveau à jour.",
+    "💵 USDC is worth {price:.4f} $ (alert below {limit:.2f} $): the stablecoin is losing its peg. "
+    "The bot keeps its cash in USDC: consider /pause and check the news about Circle.":
+        "💵 L'USDC vaut {price:.4f} $ (alerte sous {limit:.2f} $) : le stablecoin décroche. "
+        "Le bot garde ses liquidités en USDC : envisage /pause et regarde les nouvelles sur Circle.",
+    "✅ USDC is back above {limit:.2f} $.": "✅ L'USDC est revenu au-dessus de {limit:.2f} $.",
+    # Balance reconciliation
+    "🛑 [{mode}] Kraken balances changed without an order from the bot:\n{lines}\n"
+    "Bot paused, positions kept. A deposit or a withdrawal? Send /resume to accept the new "
+    "balances. Otherwise check the orders and the history on Kraken first.":
+        "🛑 [{mode}] Les soldes Kraken ont changé sans ordre du bot :\n{lines}\n"
+        "Bot en pause, positions gardées. Un dépôt ou un retrait ? Envoie /resume pour accepter les nouveaux "
+        "soldes. Sinon, vérifie d'abord les ordres et l'historique sur Kraken.",
+    # Order fills (maker vs market)
+    # Config freeze
+    "🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)":
+        "🧊 Réglages figés depuis le {date} ({weeks:.1f} semaines d'observation)",
+    "🧊 config.yaml changed: the paper-trading observation restarts today ({date}). "
+    "Every change resets the 4-6 weeks needed to judge the strategy.":
+        "🧊 config.yaml a changé : l'observation en simulation repart d'aujourd'hui ({date}). "
+        "Chaque changement remet à zéro les 4 à 6 semaines nécessaires pour juger la stratégie.",
 }
 
 
