@@ -73,6 +73,22 @@ class Notifier:
             log.warning("Could not send the image to Telegram (%s)", type(e).__name__)
         return False
 
+    def send_document(self, content: bytes, filename: str, caption: str = "") -> bool:
+        """Send a file (e.g. the weekly state backup)."""
+        log.info("[telegram] <file %s> %s", filename, caption)
+        if not self.enabled:
+            return False
+        body, ctype = _multipart({"chat_id": self.chat_id, "caption": caption[:1000]}, "document", filename, content,
+                                 "application/gzip")
+        req = urllib.request.Request(f"https://api.telegram.org/bot{self.token}/sendDocument", data=body,
+                                     headers={"Content-Type": ctype})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                return resp.status == 200
+        except Exception as e:  # noqa: BLE001
+            log.warning("Could not send the file to Telegram (%s)", type(e).__name__)
+        return False
+
 
 def _multipart(fields: dict, file_field: str, filename: str, content: bytes, mime: str) -> tuple[bytes, str]:
     boundary = uuid.uuid4().hex

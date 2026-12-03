@@ -322,6 +322,7 @@ confirmation first.
 | `/chart` | portfolio curve vs holding BTC (image) |
 | `/orders` | last 10 orders |
 | `/report` | performance over 7 days and since start, vs holding BTC |
+| `/compare` | paper trading vs backtest over the same period |
 | `/pause` | stop trading, keep positions |
 | `/pause_eur` | stop trading and sell everything to the cash asset (USDC) |
 | `/resume` | trade again (also after a drawdown-guard pause) |
@@ -336,6 +337,84 @@ a test fails if a message has no French version.
 A daily summary is sent at midnight UTC, and a weekly report + chart + paper-vs-backtest comparison
 every Monday at 9:00 Paris time (`reports` in `config.yaml`).
 Everything is centralised in Telegram: no web page to expose.
+
+### Settings freeze and paper vs backtest
+
+`config.yaml` is **frozen since 2026-12-03** (`frozen_since`). SOL, XRP and
+TRX were picked knowing their past, so only prices seen after the freeze are
+a fair test, and every change restarts the 4-6 weeks of observation. The bot
+keeps a fingerprint of the settings in `state/freeze.json`, says on Telegram
+when they change, and the weekly report shows the weeks observed. Telegram
+language and report time are not part of the freeze.
+
+For a clean start at the freeze, reset the simulated portfolio once (the old
+run is archived in `state/archive/`):
+
+```bash
+sudo systemctl stop krakenbot
+.venv/bin/python -m bot.live reset-paper
+sudo systemctl start krakenbot
+```
+
+`bot/compare.py` replays the backtest on the prices the bot recorded itself,
+over the same period and with the same capital, and compares performance,
+drawdown, rebalances, orders and fees + slippage. A gap above 2 points is
+flagged. It is in the Monday report, behind `/compare`, and in the shell:
+`python -m scripts.compare_paper`.
+
+### Safety checks every cycle
+
+- **Balance reconciliation** (live only): between two cycles only the bot's
+  own orders may move the Kraken balances. Any other change (deposit,
+  withdrawal, manual order) pauses the bot with an alert; `/resume` accepts
+  the new balances and moves the deposit / withdrawal into the start value.
+- **Maker fill rate** (live only): each order records the share filled as
+  maker (0.40%) vs the market-order fallback (0.80%); shown in `/orders` and
+  the weekly report, next to the fee rate really paid.
+- **Stale prices**: alert when Kraken gives no new 30-minute bar for 90 min,
+  or a coin's price has not moved for 4 hours.
+- **USDC peg**: alert when 1 USDC < 0.98 $ (the cash is held in USDC).
+
+### Tax export (France only)
+
+Every order is also written to `state/fills.csv` (`state/live/fills.csv` in
+live mode): date, pair, quantities, price in EUR, fee, whether it is a
+taxable sale to EUR and the total portfolio value at that time.
+
+```bash
+python -m scripts.export_tax_csv --mode live --year 2027 --out kraken-2027.csv
+```
+
+The tax columns follow **French** rules for individuals resident in France
+only: exchanges between crypto-assets (USDC included) are not taxable, a sale
+for EUR is (form 2086, "prix total d'acquisition" method, which needs the
+portfolio value), and the foreign Kraken account is declared every year
+(form 3916-bis). Not tax advice. Keep Kraken's own export (History > Export)
+next to it.
+
+### Backups
+
+```bash
+mkdir -p ~/KrakenBot/backups
+sed "s/YOUR_USER/$USER/g" deploy/krakenbot-backup.service | sudo tee /etc/systemd/system/krakenbot-backup.service
+sudo cp deploy/krakenbot-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-backup.timer
+sudo systemctl start krakenbot-backup   # a first backup now
+```
+
+Every night `state/` is archived in `backups/` (30 kept); on Mondays the
+archive is also sent to your Telegram chat, a copy outside the VPS. Restore:
+stop the bot, `tar -xzf backups/state-<date>.tar.gz`, start it again.
+
+### Hardening
+
+The units run with `ProtectSystem=strict`, `ProtectHome=read-only`,
+`NoNewPrivileges` and the usual sandboxing: the bot can only write to
+`state/` and `logs/` (those folders must exist). `systemd-analyze security
+krakenbot` shows the score. Also recommended: restrict the Kraken API key to
+the VPS IP address (Kraken > Settings > API > edit the key), and run the bot
+under a dedicated user without sudo (the units take any login in place of
+`YOUR_USER`).
 
 ### Watchdog
 

@@ -1,6 +1,7 @@
 # systemd service for KrakenBot.
 # Install (replaces YOUR_USER with your login; adjust the paths if the bot is not in ~/KrakenBot):
 #   sed "s/YOUR_USER/$USER/g" deploy/krakenbot.service | sudo tee /etc/systemd/system/krakenbot.service
+#   mkdir -p ~/KrakenBot/state ~/KrakenBot/logs   (must exist: the rest of ~ is read-only for the bot)
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now krakenbot
 # Logs:    journalctl -u krakenbot -f     (or tail -f logs/bot.log)
@@ -29,9 +30,32 @@ Environment=MALLOC_ARENA_MAX=2
 MemoryHigh=300M
 MemoryMax=400M
 Nice=5
-# Basic hardening
+# Hardening: the bot can only write to state/ and logs/ (and backups/ for
+# the backup unit); the rest of the system and the home folder are read-only.
+# Check with: systemd-analyze security krakenbot
 NoNewPrivileges=true
 PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/YOUR_USER/KrakenBot/state /home/YOUR_USER/KrakenBot/logs
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+UMask=0077
+# Matplotlib (Telegram charts) needs a writable cache folder.
+Environment=MPLCONFIGDIR=/tmp/matplotlib
 
 [Install]
 WantedBy=multi-user.target
