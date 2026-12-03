@@ -450,14 +450,14 @@ class Bot:
             json.dumps({"time": bar_close.isoformat(), "prices": self.prices}))
         if bar_close.hour == 0 and bar_close.minute == 0:
             self.notify.send(self.status_text())
-            if bar_close.day_of_week == 0:  # Monday 00:00 UTC
-                self.notify.send(self.weekly_report(bar_close))
-                if not getattr(self.broker, "live", False):
-                    self.notify.send(self.comparison_text())
-                try:
-                    self.send_chart(t("Weekly chart"))
-                except Exception:  # noqa: BLE001 - the chart is a bonus, never block the bot
-                    log.exception("Weekly chart failed")
+        r = self.cfg.reports
+        local = bar_close.tz_convert(r.timezone)
+        if local.day_of_week == r.weekly_day and local.hour == r.weekly_hour and local.minute == 0:
+            self.notify.send(self.weekly_report(bar_close, with_comparison=True))
+            try:
+                self.send_chart(t("Weekly chart"))
+            except Exception:  # noqa: BLE001 - the chart is a bonus, never block the bot
+                log.exception("Weekly chart failed")
 
     def send_chart(self, caption: str = "") -> str | None:
         h = self.history.load()
@@ -484,44 +484,49 @@ class Bot:
             lines.append(self.execution_text())
         return "\n".join(lines)
 
-    def weekly_report(self, at: pd.Timestamp) -> str:
-        """Performance over the last 7 days and since start, vs holding BTC."""
+    def weekly_report(self, at: pd.Timestamp, with_comparison: bool = False) -> str:
+        """One Telegram message, in sections: performance vs holding BTC, the
+        coins, the orders, paper vs backtest (scheduled report) and the freeze."""
         h = self.history.load()
         if len(h) < 2:
             return t("📅 Weekly report: not enough history yet.")
-        last = h.iloc[-1]
-        week = h[h.index <= at - pd.Timedelta(days=7)]
-        ref = week.iloc[-1] if len(week) else h.iloc[0]
-        first = h.iloc[0]
-        lines = [t("📅 Weekly report [{mode}] - {value:.2f} EUR", value=last["value"], mode=self.mode)]
+        week_ago = at - pd.Timedelta(days=7)
+        last, first = h.iloc[-1], h.iloc[0]
+        past = h[h.index <= week_ago]
+        ref = past.iloc[-1] if len(past) else first
 
-        def line(label, a, b):
+        def perf(label, a, b):
             bot_ret = b["value"] / a["value"] - 1
-            txt = t("{label}: bot {bot:+.1%}", label=label, bot=bot_ret)
             if pd.notna(a.get("btc")) and pd.notna(b.get("btc")):
                 btc_ret = b["btc"] / a["btc"] - 1
-                txt += t(" | hold BTC {btc:+.1%} | gap {gap:+.1%}", btc=btc_ret, gap=bot_ret - btc_ret)
-            return txt
+                return t("• {label}: bot {bot:+.1%} · BTC {btc:+.1%} (gap {gap:+.1%})",
+                         label=label, bot=bot_ret, btc=btc_ret, gap=bot_ret - btc_ret)
+            return t("• {label}: bot {bot:+.1%}", label=label, bot=bot_ret)
 
-        lines.append(line(t("Last 7 days"), ref, last))
-        lines.append(line(t("Since {date}", date=f"{h.index[0]:%Y-%m-%d}"), first, last))
         dd = (h["value"] / h["value"].cummax() - 1).min()
-        n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= at - pd.Timedelta(days=7))
-        lines.append(t("Max drawdown so far {dd:+.1%} | orders this week: {n}", dd=dd, n=n_orders))
-        lines.append(self.execution_text(at - pd.Timedelta(days=7)))
-        since = self.freeze.since()
-        if since is not None:
-            lines.append(t("🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)",
-                           date=f"{since:%Y-%m-%d}", weeks=(at - since).total_seconds() / (7 * 86400)))
+        sections = [
+            t("📅 Weekly report [{mode}] · {value:.2f} EUR", value=last["value"], mode=self.mode),
+            "\n".join([t("📈 Performance"), perf(t("7 days"), ref, last),
+                       perf(t("Since {date}", date=f"{h.index[0]:%d/%m/%Y}"), first, last),
+                       t("• Max drawdown: {dd:+.1%}", dd=dd)]),
+        ]
         prices = self.price_history.load()
         if len(prices) >= 2:
-            past = prices[prices.index <= at - pd.Timedelta(days=7)]
-            ref = past.iloc[-1] if len(past) else prices.iloc[0]
-            moves = [f"{c} {prices[c].iloc[-1] / ref[c] - 1:+.1%}" for c in self.cfg.coins
-                     if c in prices and pd.notna(ref[c]) and pd.notna(prices[c].iloc[-1])]
+            past_p = prices[prices.index <= week_ago]
+            ref_p = past_p.iloc[-1] if len(past_p) else prices.iloc[0]
+            moves = [f"{c} {prices[c].iloc[-1] / ref_p[c] - 1:+.1%}" for c in self.cfg.coins
+                     if c in prices and pd.notna(ref_p[c]) and pd.notna(prices[c].iloc[-1])]
             if moves:
-                lines.append(t("Coins over 7 days: ") + ", ".join(moves))
-        return "\n".join(lines)
+                sections.append(t("🪙 Coins over 7 days") + "\n" + " · ".join(moves))
+        n_orders = sum(1 for f in self.broker.p.fills if pd.Timestamp(f["time"]) >= week_ago)
+        sections.append("\n".join([t("🧾 Orders this week: {n}", n=n_orders), self.execution_text(week_ago)]))
+        if with_comparison and not getattr(self.broker, "live", False):
+            sections.append(self.comparison_text())
+        since = self.freeze.since()
+        if since is not None:
+            sections.append(t("🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)",
+                              date=f"{since:%d/%m/%Y}", weeks=max(0.0, (at - since).total_seconds() / (7 * 86400))))
+        return "\n\n".join(sections)
 
     MAX_RETRIES = 4  # a failed rebalance is retried at the next cycles (30 min apart)
 
@@ -553,9 +558,9 @@ class Bot:
         """Maker fill rate of the real orders (the backtests assume maker fees)."""
         st = execution_stats(self.broker.p.fills, since)
         if st is None:
-            return t("⚙️ Order fills: no real order yet (simulated orders assume the maker fee)")
-        return t("⚙️ Order fills: {maker:.0%} maker (by value), {market}/{n} orders finished at market, "
-                 "fees paid {fee:.2%} (backtest assumes {assumed:.2%})",
+            return t("⚙️ Fills: simulated orders (maker fee assumed)")
+        return t("⚙️ Fills: {maker:.0%} maker · {market}/{n} orders ended at market · "
+                 "fees {fee:.2%} (backtest {assumed:.2%})",
                  maker=st["maker_share"], market=st["to_market"], n=st["orders"], fee=st["fee_rate"],
                  assumed=self.cfg.costs.fee_rate)
 

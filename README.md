@@ -325,7 +325,8 @@ Messages are in the language set by `language` in `config.yaml` (`en` or
 (e.g. "trend: BTC 75%") stay in English. Translations live in `bot/i18n.py`;
 a test fails if a message has no French version.
 
-A daily summary is sent at midnight UTC, and a weekly report + chart every Monday.
+A daily summary is sent at midnight UTC, and a weekly report + chart + paper-vs-backtest comparison
+every Monday at 9:00 Paris time (`reports` in `config.yaml`).
 Everything is centralised in Telegram: no web page to expose.
 
 ### Watchdog

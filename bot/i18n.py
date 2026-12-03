@@ -58,14 +58,7 @@ FR = {
         "📈 Pas encore assez d'historique pour un graphique (un point toutes les 30 minutes).",
     # Weekly report
     "📅 Weekly report: not enough history yet.": "📅 Bilan de la semaine : pas encore assez d'historique.",
-    "📅 Weekly report [{mode}] - {value:.2f} EUR": "📅 Bilan de la semaine [{mode}] - {value:.2f} EUR",
-    "{label}: bot {bot:+.1%}": "{label} : bot {bot:+.1%}",
-    " | hold BTC {btc:+.1%} | gap {gap:+.1%}": " | garder du BTC {btc:+.1%} | écart {gap:+.1%}",
-    "Last 7 days": "7 derniers jours",
     "Since {date}": "Depuis le {date}",
-    "Max drawdown so far {dd:+.1%} | orders this week: {n}":
-        "Pire chute jusqu'ici {dd:+.1%} | ordres cette semaine : {n}",
-    "Coins over 7 days: ": "Cryptos sur 7 jours : ",
     # Status
     "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} since {date})":
         "📊 KrakenBot [{mode}] - {value:.2f} EUR ({perf:+.1%} depuis le {date})",
@@ -136,23 +129,35 @@ FR = {
         "⚠️ KrakenBot a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
         "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
     "✅ KrakenBot made its strategy decision again.": "✅ KrakenBot a de nouveau pris sa décision de stratégie.",
+    # Weekly report
+    "📅 Weekly report [{mode}] · {value:.2f} EUR": "📅 Bilan de la semaine [{mode}] · {value:.2f} EUR",
+    "📈 Performance": "📈 Performance",
+    "• {label}: bot {bot:+.1%} · BTC {btc:+.1%} (gap {gap:+.1%})":
+        "• {label} : bot {bot:+.1%} · BTC {btc:+.1%} (écart {gap:+.1%})",
+    "• {label}: bot {bot:+.1%}": "• {label} : bot {bot:+.1%}",
+    "7 days": "7 jours",
+    "• Max drawdown: {dd:+.1%}": "• Pire chute : {dd:+.1%}",
+    "🪙 Coins over 7 days": "🪙 Cryptos sur 7 jours",
+    "🧾 Orders this week: {n}": "🧾 Ordres cette semaine : {n}",
+    "⚙️ Fills: simulated orders (maker fee assumed)": "⚙️ Exécution : ordres simulés (frais maker supposés)",
+    "⚙️ Fills: {maker:.0%} maker · {market}/{n} orders ended at market · "
+    "fees {fee:.2%} (backtest {assumed:.2%})":
+        "⚙️ Exécution : {maker:.0%} en maker · {market}/{n} ordres finis au marché · "
+        "frais {fee:.2%} (backtest {assumed:.2%})",
     # Paper vs backtest
-    "🔬 Paper trading vs backtest, {start} -> {end} ({days:.0f} days)":
-        "🔬 Simulation vs backtest, {start} -> {end} ({days:.0f} jours)",
-    "Performance: paper {paper:+.2%} | backtest {bt:+.2%} | gap {gap:+.2%}":
-        "Performance : simulation {paper:+.2%} | backtest {bt:+.2%} | écart {gap:+.2%}",
-    "Max drawdown: paper {paper:+.1%} | backtest {bt:+.1%}":
-        "Pire chute : simulation {paper:+.1%} | backtest {bt:+.1%}",
-    "Rebalances: paper {paper} | backtest {bt}  (orders: {po} | {bo})":
-        "Rééquilibrages : simulation {paper} | backtest {bt}  (ordres : {po} | {bo})",
-    "Fees + slippage: paper {paper:.2f} EUR | backtest {bt:.2f} EUR":
-        "Frais + glissement : simulation {paper:.2f} EUR | backtest {bt:.2f} EUR",
-    "USDC vs EUR over the period: {move:+.2%} (the backtest holds EUR as cash)":
-        "USDC face à l'EUR sur la période : {move:+.2%} (le backtest garde ses liquidités en EUR)",
-    "ℹ️ The paper run started before the freeze, with positions: the backtest starts in cash. "
-    "For a clean comparison: python -m bot.live reset-paper":
-        "ℹ️ La simulation a commencé avant le gel, avec des positions : le backtest part de liquidités. "
-        "Pour une comparaison propre : python -m bot.live reset-paper",
+    "🔬 Paper vs backtest (since {start}, {days:.0f} days)":
+        "🔬 Simulation vs backtest (depuis le {start}, {days:.0f} jours)",
+    "• Performance: {paper:+.2%} vs {bt:+.2%} (gap {gap:+.2%})":
+        "• Performance : {paper:+.2%} vs {bt:+.2%} (écart {gap:+.2%})",
+    "• Max drawdown: {paper:+.1%} vs {bt:+.1%}": "• Pire chute : {paper:+.1%} vs {bt:+.1%}",
+    "• Rebalances: {paper} vs {bt} · orders: {po} vs {bo}":
+        "• Rééquilibrages : {paper} vs {bt} · ordres : {po} vs {bo}",
+    "• Fees + slippage: {paper:.2f} vs {bt:.2f} EUR": "• Frais + glissement : {paper:.2f} vs {bt:.2f} EUR",
+    "• USDC vs EUR: {move:+.2%} (the backtest holds EUR)": "• USDC face à l'EUR : {move:+.2%} (le backtest garde des EUR)",
+    "ℹ️ Paper run started before the freeze with positions: for a clean comparison, "
+    "python -m bot.live reset-paper":
+        "ℹ️ Simulation commencée avant le gel, avec des positions : pour une comparaison propre, "
+        "python -m bot.live reset-paper",
     "⚠️ Large gap: check the bot or the backtest before using real money.":
         "⚠️ Écart important : vérifier le bot ou le backtest avant d'engager de l'argent réel.",
     "✅ Paper trading follows the backtest.": "✅ La simulation suit le backtest.",
@@ -180,12 +185,6 @@ FR = {
         "Bot en pause, positions gardées. Un dépôt ou un retrait ? Envoie /resume pour accepter les nouveaux "
         "soldes. Sinon, vérifie d'abord les ordres et l'historique sur Kraken.",
     # Order fills (maker vs market)
-    "⚙️ Order fills: no real order yet (simulated orders assume the maker fee)":
-        "⚙️ Exécution : pas encore d'ordre réel (les ordres simulés supposent les frais maker)",
-    "⚙️ Order fills: {maker:.0%} maker (by value), {market}/{n} orders finished at market, "
-    "fees paid {fee:.2%} (backtest assumes {assumed:.2%})":
-        "⚙️ Exécution : {maker:.0%} en maker (en valeur), {market}/{n} ordres finis au marché, "
-        "frais payés {fee:.2%} (le backtest suppose {assumed:.2%})",
     # Config freeze
     "🧊 Settings frozen since {date} ({weeks:.1f} weeks of observation)":
         "🧊 Réglages figés depuis le {date} ({weeks:.1f} semaines d'observation)",

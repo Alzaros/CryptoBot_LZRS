@@ -207,8 +207,8 @@ def test_weekly_report_and_history(tmp_path):
     h = bot.history.load()
     assert len(h) == 20 and h["btc"].notna().all()
     report = bot.weekly_report(h.index[-1])
-    assert "hold BTC" in report and "bot" in report
-    assert "Coins over 7 days: BTC" in report
+    assert "📈 Performance" in report and "· BTC" in report and "bot" in report
+    assert "🪙 Coins over 7 days\nBTC" in report
     prices = bot.price_history.load()
     assert len(prices) == 20 and set(prices.columns) == set(bot.cfg.coins)
     assert bot.heartbeat.exists()
@@ -479,3 +479,23 @@ def test_no_reconciliation_in_paper_mode(tmp_path):
     bot.market.advance()
     bot.step()
     assert not (tmp_path / "reconcile.json").exists()
+
+
+def test_weekly_report_on_monday_9am_paris_time(tmp_path):
+    bot = make_bot(tmp_path, make_prices([100 * 1.001 ** i for i in range(480)]))
+    bot.warmup()
+    for _ in range(3):
+        bot.market.advance()
+        bot.step()
+    sent = []
+    bot.notify.send = lambda text, **k: sent.append(text)
+    bot.send_chart = lambda caption="": sent.append("chart")
+    bot.comparison_text = lambda: "🔬 cmp"
+    winter = pd.Timestamp("2026-12-07 08:00", tz="UTC")  # Monday 9:00 in Paris (UTC+1)
+    summer = pd.Timestamp("2027-06-07 07:00", tz="UTC")  # Monday 9:00 in Paris (UTC+2)
+    for close in (winter, summer, pd.Timestamp("2026-12-07 00:00", tz="UTC")):
+        bot.last_bar = close - pd.Timedelta(minutes=30)
+        bot._after_cycle(close)
+    weekly = [m for m in sent if "Weekly report" in m]
+    assert len(weekly) == 2 and all("🔬 cmp" in m for m in weekly)
+    assert sent.count("chart") == 2

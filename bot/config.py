@@ -182,6 +182,22 @@ class RoutingConfig(BaseModel):
         return [h.upper() for h in v]
 
 
+class ReportsConfig(BaseModel):
+    """When the weekly Telegram report (report, paper vs backtest, chart) is sent."""
+
+    timezone: str = "Europe/Paris"
+    weekly_day: int = Field(0, ge=0, le=6)    # 0 = Monday
+    weekly_hour: int = Field(9, ge=0, le=23)  # local time (summer / winter time handled)
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo
+
+        ZoneInfo(v)  # raises on an unknown time zone
+        return v
+
+
 class BacktestConfig(BaseModel):
     initial_capital: float = Field(200, gt=0)
 
@@ -210,6 +226,7 @@ class Config(BaseModel):
     costs: CostConfig = CostConfig()
     routing: RoutingConfig = RoutingConfig()
     backtest: BacktestConfig = BacktestConfig()
+    reports: ReportsConfig = ReportsConfig()
 
     @field_validator("coins")
     @classmethod

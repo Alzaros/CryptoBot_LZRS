@@ -141,19 +141,18 @@ def compare(cfg: Config, state: str | Path, daily: dict[str, pd.DataFrame], star
 def comparison_text(c: dict) -> str:
     p, b = c["paper"], c["backtest"]
     days = (c["end"] - c["start"]).total_seconds() / 86400
-    lines = [t("🔬 Paper trading vs backtest, {start} -> {end} ({days:.0f} days)",
-               start=f"{c['start']:%Y-%m-%d}", end=f"{c['end']:%Y-%m-%d}", days=days),
-             t("Performance: paper {paper:+.2%} | backtest {bt:+.2%} | gap {gap:+.2%}",
+    lines = [t("🔬 Paper vs backtest (since {start}, {days:.0f} days)", start=f"{c['start']:%d/%m/%Y}", days=days),
+             t("• Performance: {paper:+.2%} vs {bt:+.2%} (gap {gap:+.2%})",
                paper=p["return"], bt=b["return"], gap=c["gap"]),
-             t("Max drawdown: paper {paper:+.1%} | backtest {bt:+.1%}", paper=p["max_drawdown"], bt=b["max_drawdown"]),
-             t("Rebalances: paper {paper} | backtest {bt}  (orders: {po} | {bo})",
+             t("• Max drawdown: {paper:+.1%} vs {bt:+.1%}", paper=p["max_drawdown"], bt=b["max_drawdown"]),
+             t("• Rebalances: {paper} vs {bt} · orders: {po} vs {bo}",
                paper=p["rebalances"], bt=b["rebalances"], po=p["orders"], bo=b["orders"]),
-             t("Fees + slippage: paper {paper:.2f} EUR | backtest {bt:.2f} EUR", paper=p["costs"], bt=b["costs"])]
+             t("• Fees + slippage: {paper:.2f} vs {bt:.2f} EUR", paper=p["costs"], bt=b["costs"])]
     if c.get("usdc_eur") is not None:
-        lines.append(t("USDC vs EUR over the period: {move:+.2%} (the backtest holds EUR as cash)", move=c["usdc_eur"]))
+        lines.append(t("• USDC vs EUR: {move:+.2%} (the backtest holds EUR)", move=c["usdc_eur"]))
     if c.get("started_with_positions"):
-        lines.append(t("ℹ️ The paper run started before the freeze, with positions: the backtest starts in cash. "
-                       "For a clean comparison: python -m bot.live reset-paper"))
+        lines.append(t("ℹ️ Paper run started before the freeze with positions: for a clean comparison, "
+                       "python -m bot.live reset-paper"))
     lines.append(t("⚠️ Large gap: check the bot or the backtest before using real money.") if c["flagged"]
                  else t("✅ Paper trading follows the backtest."))
     return "\n".join(lines)

@@ -11,7 +11,7 @@ test). The bot keeps a fingerprint of those settings in state/freeze.json:
 
 At startup, if the fingerprint changed, it says so on Telegram and the
 observation restarts from that moment. Settings that cannot change a trade
-(Telegram language, the frozen_since note itself) are left out.
+(Telegram language, report time, the frozen_since note itself) are left out.
 """
 
 import hashlib
@@ -23,7 +23,7 @@ import pandas as pd
 from bot.config import Config
 
 # Settings that do not change what the bot trades.
-IGNORED = {"language", "frozen_since"}
+IGNORED = {"language", "frozen_since", "reports"}
 
 
 def fingerprint(cfg: Config) -> str:

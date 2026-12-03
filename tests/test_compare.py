@@ -30,7 +30,7 @@ def test_paper_and_backtest_agree_on_the_same_prices(tmp_path):
     assert c["paper"]["rebalances"] > 0
     assert abs(c["paper"]["rebalances"] - c["backtest"]["rebalances"]) <= 1
     assert abs(c["gap"]) < 0.02, comparison_text(c)
-    assert "Paper trading vs backtest" in comparison_text(c)
+    assert "Paper vs backtest" in comparison_text(c)
     assert start is not None
 
 
