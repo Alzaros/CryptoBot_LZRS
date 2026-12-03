@@ -12,7 +12,7 @@ emergency blocks, equity and price history, order ledger, freeze record).
 
 Restore: stop the bot, then
     tar -xzf backups/state-<date>.tar.gz     (recreates state/)
-Run daily by deploy/krakenbot-backup.timer.
+Run daily by deploy/cryptobot-backup.timer.
 """
 
 import argparse

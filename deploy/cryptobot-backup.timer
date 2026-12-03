@@ -1,5 +1,5 @@
 [Unit]
-Description=Back up the KrakenBot state every day
+Description=Back up the CryptoBot_LZRS state every day
 
 [Timer]
 OnCalendar=*-*-* 03:30:00

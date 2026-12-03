@@ -79,8 +79,8 @@ scripts/
   core_satellite.py      test "core + satellite" (ensemble + small momentum sleeve)
   sweep_emergency.py     test the per-coin emergency exit against the current config
 deploy/
-  krakenbot.service      systemd unit for the bot
-  krakenbot-watchdog.service / .timer
+  cryptobot.service      systemd unit for the bot
+  cryptobot-watchdog.service / .timer
 research/                one-off studies behind the README results (not used by the bot)
 tests/                   automated tests (python -m pytest)
 ```
@@ -88,8 +88,8 @@ tests/                   automated tests (python -m pytest)
 ## Install
 
 ```bash
-git clone https://github.com/Alzaros/CryptoBot_LZRS.git KrakenBot
-cd KrakenBot                   # the systemd units expect ~/KrakenBot
+git clone https://github.com/Alzaros/CryptoBot_LZRS.git
+cd CryptoBot_LZRS               # the systemd units expect ~/CryptoBot_LZRS
 python3 -m venv .venv          # on Debian: sudo apt install python3-venv
 source .venv/bin/activate
 pip install -r requirements.txt
@@ -300,11 +300,11 @@ python -m bot.live status      # portfolio, weights, P&L
 As a service (starts on boot, restarts on failure):
 
 ```bash
-# the unit files say YOUR_USER: this fills in your login (paths assume ~/KrakenBot)
-sed "s/YOUR_USER/$USER/g" deploy/krakenbot.service | sudo tee /etc/systemd/system/krakenbot.service
+# the unit files say YOUR_USER: this fills in your login (paths assume ~/CryptoBot_LZRS)
+sed "s/YOUR_USER/$USER/g" deploy/cryptobot.service | sudo tee /etc/systemd/system/cryptobot.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now krakenbot
-journalctl -u krakenbot -f
+sudo systemctl enable --now cryptobot
+journalctl -u cryptobot -f
 ```
 
 The bot checks prices every 30 minutes, applies the drawdown guard each time,
@@ -371,9 +371,9 @@ For a clean start at the freeze, reset the simulated portfolio once (the old
 run is archived in `state/archive/`):
 
 ```bash
-sudo systemctl stop krakenbot
+sudo systemctl stop cryptobot
 .venv/bin/python -m bot.live reset-paper
-sudo systemctl start krakenbot
+sudo systemctl start cryptobot
 ```
 
 `bot/compare.py` replays the backtest on the prices the bot recorded itself,
@@ -415,11 +415,11 @@ next to it.
 ### Backups
 
 ```bash
-mkdir -p ~/KrakenBot/backups
-sed "s/YOUR_USER/$USER/g" deploy/krakenbot-backup.service | sudo tee /etc/systemd/system/krakenbot-backup.service
-sudo cp deploy/krakenbot-backup.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-backup.timer
-sudo systemctl start krakenbot-backup   # a first backup now
+mkdir -p ~/CryptoBot_LZRS/backups
+sed "s/YOUR_USER/$USER/g" deploy/cryptobot-backup.service | sudo tee /etc/systemd/system/cryptobot-backup.service
+sudo cp deploy/cryptobot-backup.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cryptobot-backup.timer
+sudo systemctl start cryptobot-backup   # a first backup now
 ```
 
 Every night `state/` is archived in `backups/` (30 kept); on Mondays the
@@ -431,7 +431,7 @@ stop the bot, `tar -xzf backups/state-<date>.tar.gz`, start it again.
 The units run with `ProtectSystem=strict`, `ProtectHome=read-only`,
 `NoNewPrivileges` and the usual sandboxing: the bot can only write to
 `state/` and `logs/` (those folders must exist). `systemd-analyze security
-krakenbot` shows the score. Also recommended: restrict the Kraken API key to
+cryptobot` shows the score. Also recommended: restrict the Kraken API key to
 the VPS IP address (Kraken > Settings > API > edit the key), and run the bot
 under a dedicated user without sudo (the units take any login in place of
 `YOUR_USER`).
@@ -439,9 +439,9 @@ under a dedicated user without sudo (the units take any login in place of
 ### Watchdog
 
 ```bash
-sed "s/YOUR_USER/$USER/g" deploy/krakenbot-watchdog.service | sudo tee /etc/systemd/system/krakenbot-watchdog.service
-sudo cp deploy/krakenbot-watchdog.timer /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now krakenbot-watchdog.timer
+sed "s/YOUR_USER/$USER/g" deploy/cryptobot-watchdog.service | sudo tee /etc/systemd/system/cryptobot-watchdog.service
+sudo cp deploy/cryptobot-watchdog.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now cryptobot-watchdog.timer
 ```
 
 Every 15 minutes, as a separate process (so it still works when the bot is
@@ -458,7 +458,7 @@ Switching to real orders is only that line, then a restart:
 ```bash
 python -m scripts.preflight          # first: keys, permissions, Telegram, dry run
 # in .env: MODE=live
-sudo systemctl restart krakenbot     # Telegram then says [LIVE] / [RÉEL]
+sudo systemctl restart cryptobot     # Telegram then says [LIVE] / [RÉEL]
 ```
 
 Back to paper: `MODE=paper` and restart.

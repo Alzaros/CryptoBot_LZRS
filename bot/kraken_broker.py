@@ -38,7 +38,7 @@ from bot.broker import Fill, PaperPortfolio, default_pairs, plan_rebalance
 from bot.config import Config
 from bot.routing import default_leg_cost
 
-log = logging.getLogger("krakenbot")
+log = logging.getLogger("cryptobot")
 
 # Kraken "userref" put on every order of the bot, so that orders left open by a
 # crash can be found and cancelled without touching orders placed by hand.

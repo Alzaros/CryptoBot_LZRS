@@ -120,14 +120,14 @@ FR = {
     "🇫🇷 Messages en français à partir de maintenant.": "🇫🇷 Messages en français à partir de maintenant.",
     # Watchdog
     "🚨 CryptoBot_LZRS is not responding: last cycle {age:.0f} min ago ({last} UTC).\n"
-    "Check: sudo systemctl status krakenbot / journalctl -u krakenbot -n 50":
+    "Check: sudo systemctl status cryptobot / journalctl -u cryptobot -n 50":
         "🚨 CryptoBot_LZRS ne répond plus : dernier cycle il y a {age:.0f} min ({last} UTC).\n"
-        "Vérifier : sudo systemctl status krakenbot / journalctl -u krakenbot -n 50",
+        "Vérifier : sudo systemctl status cryptobot / journalctl -u cryptobot -n 50",
     "✅ CryptoBot_LZRS is responding again.": "✅ CryptoBot_LZRS répond de nouveau.",
     "⚠️ CryptoBot_LZRS missed its strategy decision: last one {age:.0f} h ago ({last} UTC), "
-    "one expected every {every:.0f} h.\nCheck: journalctl -u krakenbot -n 100":
+    "one expected every {every:.0f} h.\nCheck: journalctl -u cryptobot -n 100":
         "⚠️ CryptoBot_LZRS a raté sa décision de stratégie : la dernière date de {age:.0f} h ({last} UTC), "
-        "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u krakenbot -n 100",
+        "une attendue toutes les {every:.0f} h.\nVérifier : journalctl -u cryptobot -n 100",
     "✅ CryptoBot_LZRS made its strategy decision again.": "✅ CryptoBot_LZRS a de nouveau pris sa décision de stratégie.",
     # Weekly report
     "📅 Weekly report [{mode}] · {value:.2f} EUR": "📅 Bilan de la semaine [{mode}] · {value:.2f} EUR",

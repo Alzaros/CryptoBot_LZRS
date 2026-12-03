@@ -1,22 +1,22 @@
-# systemd service for KrakenBot.
-# Install (replaces YOUR_USER with your login; adjust the paths if the bot is not in ~/KrakenBot):
-#   sed "s/YOUR_USER/$USER/g" deploy/krakenbot.service | sudo tee /etc/systemd/system/krakenbot.service
-#   mkdir -p ~/KrakenBot/state ~/KrakenBot/logs   (must exist: the rest of ~ is read-only for the bot)
+# systemd service for CryptoBot_LZRS.
+# Install (replaces YOUR_USER with your login; adjust the paths if the bot is not in ~/CryptoBot_LZRS):
+#   sed "s/YOUR_USER/$USER/g" deploy/cryptobot.service | sudo tee /etc/systemd/system/cryptobot.service
+#   mkdir -p ~/CryptoBot_LZRS/state ~/CryptoBot_LZRS/logs   (must exist: the rest of ~ is read-only for the bot)
 #   sudo systemctl daemon-reload
-#   sudo systemctl enable --now krakenbot
-# Logs:    journalctl -u krakenbot -f     (or tail -f logs/bot.log)
-# Stop:    sudo systemctl stop krakenbot
+#   sudo systemctl enable --now cryptobot
+# Logs:    journalctl -u cryptobot -f     (or tail -f logs/bot.log)
+# Stop:    sudo systemctl stop cryptobot
 
 [Unit]
-Description=KrakenBot (paper or live, set by MODE in .env)
+Description=CryptoBot_LZRS (paper or live, set by MODE in .env)
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
 User=YOUR_USER
-WorkingDirectory=/home/YOUR_USER/KrakenBot
-ExecStart=/home/YOUR_USER/KrakenBot/.venv/bin/python -m bot.live run
+WorkingDirectory=/home/YOUR_USER/CryptoBot_LZRS
+ExecStart=/home/YOUR_USER/CryptoBot_LZRS/.venv/bin/python -m bot.live run
 # always: also restart after a clean exit (e.g. a sys.exit on a config error
 # fixed later). 60 s between tries, so a Kraken outage at startup is not hammered.
 Restart=always
@@ -32,12 +32,12 @@ MemoryMax=400M
 Nice=5
 # Hardening: the bot can only write to state/ and logs/ (and backups/ for
 # the backup unit); the rest of the system and the home folder are read-only.
-# Check with: systemd-analyze security krakenbot
+# Check with: systemd-analyze security cryptobot
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/home/YOUR_USER/KrakenBot/state /home/YOUR_USER/KrakenBot/logs
+ReadWritePaths=/home/YOUR_USER/CryptoBot_LZRS/state /home/YOUR_USER/CryptoBot_LZRS/logs
 PrivateDevices=true
 ProtectKernelTunables=true
 ProtectKernelModules=true

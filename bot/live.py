@@ -54,7 +54,7 @@ from bot.ledger import Ledger
 from bot.notifier import Notifier
 from bot.reconcile import PAUSE_REASON as MISMATCH, Reconciler
 
-log = logging.getLogger("krakenbot")
+log = logging.getLogger("cryptobot")
 
 
 # ----------------------------------------------------------------------
@@ -723,7 +723,7 @@ def setup_logging() -> None:
     log.addHandler(file_handler)
     # Under systemd (INVOCATION_ID is set), stdout goes to the journal: writing
     # every line there too would store the logs twice on the VPS disk. Only
-    # warnings and errors go to the journal (journalctl -u krakenbot).
+    # warnings and errors go to the journal (journalctl -u cryptobot).
     console = logging.StreamHandler(sys.stdout)
     console.setFormatter(fmt)
     if os.getenv("INVOCATION_ID"):

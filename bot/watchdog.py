@@ -53,7 +53,7 @@ def check(state_dir: Path, notifier: Notifier, max_age_min: float = 75, now: pd.
     problem = None
     if age > max_age_min:
         problem = t("🚨 CryptoBot_LZRS is not responding: last cycle {age:.0f} min ago ({last} UTC).\n"
-                    "Check: sudo systemctl status krakenbot / journalctl -u krakenbot -n 50",
+                    "Check: sudo systemctl status cryptobot / journalctl -u cryptobot -n 50",
                     age=age, last=f"{last:%Y-%m-%d %H:%M}")
     return _incident(state_dir / "watchdog_alerted", problem, notifier, now, t("✅ CryptoBot_LZRS is responding again."))
 
@@ -74,7 +74,7 @@ def check_decision(state_dir: Path, notifier: Notifier, every_hours: float = 24,
     problem = None
     if age_h > every_hours + margin_hours:
         problem = t("⚠️ CryptoBot_LZRS missed its strategy decision: last one {age:.0f} h ago ({last} UTC), "
-                    "one expected every {every:.0f} h.\nCheck: journalctl -u krakenbot -n 100",
+                    "one expected every {every:.0f} h.\nCheck: journalctl -u cryptobot -n 100",
                     age=age_h, last=f"{last:%Y-%m-%d %H:%M}", every=every_hours)
     return _incident(state_dir / "watchdog_decision_alerted", problem, notifier, now,
                      t("✅ CryptoBot_LZRS made its strategy decision again."))

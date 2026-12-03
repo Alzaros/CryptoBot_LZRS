@@ -1,23 +1,21 @@
-# Daily backup of state/ (portfolio, emergency blocks, history, order ledger)
-# into ~/KrakenBot/backups/, the 30 latest kept. On Mondays the archive is also
-# sent to your Telegram chat: a copy outside the VPS.
-# Install: see the "Backups" section of README.md (replace YOUR_USER with your login).
+# Runs the watchdog once (triggered every 15 minutes by cryptobot-watchdog.timer).
+# Install: see the "Watchdog" section of README.md (replace YOUR_USER with your login).
 [Unit]
-Description=KrakenBot state backup
+Description=CryptoBot_LZRS watchdog check
 
 [Service]
 Type=oneshot
 User=YOUR_USER
-WorkingDirectory=/home/YOUR_USER/KrakenBot
-ExecStart=/home/YOUR_USER/KrakenBot/.venv/bin/python -m scripts.backup_state --keep 30 --telegram-weekday 0
+WorkingDirectory=/home/YOUR_USER/CryptoBot_LZRS
+ExecStart=/home/YOUR_USER/CryptoBot_LZRS/.venv/bin/python -m bot.watchdog
 # Hardening: the bot can only write to state/ and logs/ (and backups/ for
 # the backup unit); the rest of the system and the home folder are read-only.
-# Check with: systemd-analyze security krakenbot-backup
+# Check with: systemd-analyze security cryptobot-watchdog
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=/home/YOUR_USER/KrakenBot/backups
+ReadWritePaths=/home/YOUR_USER/CryptoBot_LZRS/state
 PrivateDevices=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
