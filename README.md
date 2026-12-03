@@ -101,6 +101,22 @@ nano .env                      # fill in Kraken + Telegram
 
 `.env` is git-ignored. The Kraken key must **never** have withdrawal rights.
 
+### Security checklist
+
+- Kraken key: "Query funds" + "Create & modify orders" only, never
+  withdrawals; restrict it to the VPS IP in Kraken's API settings.
+  `python -m scripts.preflight` checks both permissions and fails if the key
+  can withdraw.
+- `.env` must stay `chmod 600`: the bot and `preflight` warn otherwise.
+- Telegram: talk to the bot in a **private chat**. Commands are accepted from
+  `TELEGRAM_CHAT_ID` only; if that id were a group, every member could
+  pause the bot or sell everything.
+- The Telegram token and Kraken keys are never written to the logs; errors
+  keep only their type or HTTP status.
+- The systemd units run as your user, never as root.
+- `state/` and `logs/` hold your balances and orders (no secret): keep them
+  out of the repository (already in `.gitignore`).
+
 ## Backtesting
 
 ```bash

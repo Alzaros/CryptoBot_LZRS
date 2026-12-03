@@ -81,7 +81,7 @@ def main() -> None:
 
     import ccxt
 
-    from bot.live import Bot, load_env
+    from bot.live import Bot, env_file_too_open, load_env
     from bot.market import KrakenMarket
 
     load_env()
@@ -89,6 +89,8 @@ def main() -> None:
     rep = Report()
 
     # 1. Keys
+    if env_file_too_open():
+        rep.line(FAIL, ".env is readable by other users of the VPS: run chmod 600 .env")
     key, secret = os.getenv("KRAKEN_API_KEY"), os.getenv("KRAKEN_API_SECRET")
     if not (key and secret):
         rep.line(FAIL, "KRAKEN_API_KEY / KRAKEN_API_SECRET missing from .env: the private checks are skipped")

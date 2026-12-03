@@ -567,10 +567,17 @@ def _sleep_until_next_bar(bar_hours: float, delay_s: int = 60) -> None:
 # ----------------------------------------------------------------------
 # Setup helpers and CLI
 # ----------------------------------------------------------------------
+def env_file_too_open(path: str = ".env") -> bool:
+    """True when .env (API keys, Telegram token) is readable by other users."""
+    return os.path.exists(path) and bool(os.stat(path).st_mode & 0o077)
+
+
 def load_env(path: str = ".env") -> None:
     """Minimal .env reader (KEY=VALUE lines). Existing variables win."""
     if not os.path.exists(path):
         return
+    if env_file_too_open(path):
+        log.warning("%s is readable by other users: run chmod 600 %s", path, path)
     for line in Path(path).read_text().splitlines():
         line = line.strip()
         if not line or line.startswith("#") or "=" not in line:
