@@ -2,8 +2,8 @@
 
 Cash in USDC (like the bot), EUR/USD neutralised (USDC = 1 EUR) so that a
 setting is not confused with dollar luck, 30% flat tax. Net result (all sold
-to EUR at the end), two periods: BTC/ETH/XRP/TRX 2019-2026 and BTC/ETH/XRP
-2018-2026.
+to EUR at the end), two baskets: BTC/ETH/XRP/TRX and BTC/ETH/XRP, from
+2021-01-01 by default.
 
 What varies:
   swaps       direct swaps between coins, or everything through USDC
@@ -11,7 +11,7 @@ What varies:
   slip        slippage on crypto/crypto pairs (0.1 / 0.2 / 0.4%)
   threshold   rebalance threshold = factor / number of coins
 
-    python -m research.crypto_crypto_tune <coinmetrics csv dir> <exchange-rates daily.csv>
+    python -m research.crypto_crypto_tune <coinmetrics csv dir> <exchange-rates daily.csv> [start]
 """
 import itertools
 import sys
@@ -27,12 +27,12 @@ def main():
     src, fx = Path(sys.argv[1]), Path(sys.argv[2])
     cfg = load_config("config.yaml")
     cfg.strategy_type = "ensemble"
-    periods = [(["BTC", "ETH", "XRP", "TRX"], "2019-01-15"), (["BTC", "ETH", "XRP"], "2018-01-01")]
+    start = sys.argv[3] if len(sys.argv) > 3 else "2021-01-01"
     data = {}
-    for coins, start in periods:
+    for coins in (["BTC", "ETH", "XRP", "TRX"], ["BTC", "ETH", "XRP"]):
         px = load(src, fx, coins)
         px["USDC"] = 1.0
-        data[start] = (coins, px)
+        data[len(coins)] = (coins, px)
     rows = []
     grid = itertools.product([True, False], [("BTC", "USDC"), ("BTC", "ETH", "USDC")],
                              [0.001, 0.002, 0.004], [0.6, 0.8, 0.95])
@@ -42,7 +42,7 @@ def main():
         c = cfg.model_copy(deep=True)
         c.costs.direct_slippage = slip
         row = dict(swaps=swaps, hubs="/".join(hubs), slip=slip, threshold=thr)
-        for start, (coins, px) in data.items():
+        for coins, px in data.values():
             r = simulate(c, px, coins, "USDC", list(hubs), swaps, start, thr_factor=thr)
             tag = f"{len(coins)}c"
             row |= {f"net_{tag}": r["net"], f"dd_{tag}": r["max_dd"], f"ord_{tag}": r["orders_yr"]}

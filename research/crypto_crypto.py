@@ -27,7 +27,9 @@ acquisition price x sale price / global portfolio value). Paid every year end
 everything is sold to EUR and taxed: "net" is what is really left.
 The 305 EUR/year sales exemption is ignored.
 
-    python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv> <cpi.csv>
+    python -m research.crypto_crypto <coinmetrics csv dir> <exchange-rates daily.csv> <cpi.csv> [start]
+
+start defaults to 2021-01-01 (the 200-day trends warm up on the earlier data).
 """
 import sys
 from pathlib import Path
@@ -205,11 +207,12 @@ def add_real(row: dict, level: float, yrs: float) -> dict:
 
 def main():
     src, fx, cpi = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
+    start = sys.argv[4] if len(sys.argv) > 4 else "2021-01-01"
     cfg = load_config("config.yaml")
     cfg.strategy_type = "ensemble"
     pd.set_option("display.width", 200)
     # SOL: no CoinMetrics history (only since May 2026), so it is left out.
-    for coins, start in ((["BTC", "ETH", "XRP", "TRX"], "2019-01-15"), (["BTC", "ETH", "XRP"], "2018-01-01")):
+    for coins in (["BTC", "ETH", "XRP", "TRX"], ["BTC", "ETH", "XRP"]):
         prices = load(src, fx, coins)
         alts = [c for c in coins if c != "BTC"]
         variants = {
