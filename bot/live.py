@@ -49,6 +49,7 @@ from bot.emergency import EmergencyExit
 from bot.freeze import Freeze
 from bot.ensemble import needs_rebalance
 from bot.i18n import LanguageFile, t
+from bot.ledger import Ledger
 from bot.notifier import Notifier
 from bot.reconcile import PAUSE_REASON as MISMATCH, Reconciler
 
@@ -210,6 +211,7 @@ class Bot:
         self.emergency = EmergencyExit(cfg, Path(state_dir) / "emergency.json")
         self.freeze = Freeze(cfg, state_dir)
         self.reconciler = Reconciler(state_dir)
+        self.ledger = Ledger(Path(state_dir) / "fills.csv", "live" if getattr(broker, "live", False) else "paper")
         self.last_bar: pd.Timestamp | None = None
         self.last_decision: dict | None = None
         self.prices: dict[str, float] = {}
@@ -497,7 +499,12 @@ class Bot:
     MAX_RETRIES = 4  # a failed rebalance is retried at the next cycles (30 min apart)
 
     def _trade(self, target: np.ndarray, reason: str, now: pd.Timestamp) -> list:
+        value_before = self.broker.value(self.prices)
         fills = self.broker.rebalance(target, self.prices, reason, now, self._min_amounts)
+        try:
+            self.ledger.append([asdict(f) for f in fills], value_before)
+        except Exception:  # noqa: BLE001 - the record must never stop trading; the portfolio file has the fills too
+            log.exception("Could not write the orders to the ledger")
         if fills:
             lines = [f"{'🟢' if f.side == 'buy' else '🔴'} {_fill_text(asdict(f))}" for f in fills]
             self.notify.send(t("[{mode}] {reason}\n", reason=reason, mode=self.mode) + "\n".join(lines) +
