@@ -37,7 +37,7 @@ all go through Kraken's API (via [ccxt](https://github.com/ccxt/ccxt)).
 | `strategy_type` | Idea | File |
 |---|---|---|
 | `jump` | Hold one coin (or EUR); jump when another is clearly more attractive. With one coin + safe mode = all-or-nothing trend following. | `bot/strategy.py` |
-| `ensemble` | Each coin gets 1/n of the budget and scales in/out by quarters, depending on how many trend lengths (e.g. 20/50/100/200 days) vote "up". Optional volatility targeting. | `bot/ensemble.py` |
+| `ensemble` | Each coin gets 1/n of the budget (x `exposure`, capped at 100% in total) and scales in/out by quarters, depending on how many trend lengths (e.g. 20/50/100/200 days) vote "up". Optional volatility targeting. | `bot/ensemble.py` |
 | `rotation` | Weekly, hold the top-N coins by momentum, only if their long-term trend is up; otherwise EUR. | `bot/rotation.py` |
 
 All strategies are pure functions of prices: the same code runs in the
@@ -305,6 +305,22 @@ doubles the 4-coin result but adds nothing on BTC/ETH/XRP and its max
 drawdown goes from -34% to -44%; results jump around between neighbouring
 settings (noise). The current settings stay.
 
+Aggressive mode (`python -m research.aggressive`, 2026-12-07): goal = more
+return, deeper drawdowns accepted. 15 variants (looser or no volatility
+target, no buffer, all-or-nothing per coin, slower exit, positions x1.5 / x2,
+fully invested, top 1 / top 2 coins, and combinations), each on 12
+neighbouring settings, judged on the median. Only positions x2 wins on both
+baskets: +1338% vs +866% (BTC/ETH/XRP/TRX 2019-2026), +520% vs +416%
+(BTC/ETH/XRP 2018-2026), and still wins with the 0.80% taker fee on 4 coins.
+The price: max drawdown -56/-61% instead of -36/-39%, and bad years are much
+worse (2018: -45% vs -3%; 2022: -36% vs -10%). It mostly adds exposure, not a
+better signal: on BTC/ETH/XRP it beats exposure 1 on both periods for only 1
+setting out of 12 (consistent with the less-time-in-cash test above). Adopted
+as `ensemble.exposure: 2.0` for a small paper / live account that accepts
+those drawdowns, with the drawdown guard raised from -30% (it would fire in
+every bear market) to -50% (fired 1-2 times over 2018-2026, return almost
+unchanged). `exposure: 1.0` and `max_drawdown: 0.30` give back the previous bot.
+
 Per-pair costs: `python -m scripts.measure_spreads` reads Kraken's order
 books and prints a `costs.pair_slippage` block (real price impact of each
 pair) to paste in `config.yaml`; routing then picks routes with those costs.
@@ -383,7 +399,7 @@ Everything is centralised in Telegram: no web page to expose.
 
 ### Settings freeze and paper vs backtest
 
-`config.yaml` is **frozen since 2026-12-03** (`frozen_since`). SOL, XRP and
+`config.yaml` is **frozen since 2026-12-07** (aggressive mode; first freeze 2026-12-03) (`frozen_since`). SOL, XRP and
 TRX were picked knowing their past, so only prices seen after the freeze are
 a fair test, and every change restarts the 4-6 weeks of observation. The bot
 keeps a fingerprint of the settings in `state/freeze.json`, says on Telegram
@@ -506,8 +522,8 @@ Back to paper: `MODE=paper` and restart.
   else. Only when no route to USDC exists (missing pair or price) does a
   strategy rebalance get refused and reported, while a safety exit may then
   fall back to EUR as a last resort.
-- Deposits and withdrawals change the account value: a withdrawal of 30% or
-  more looks like a crash to the drawdown guard and would sell everything to USDC.
+- Deposits and withdrawals change the account value: a withdrawal of 50% or
+  more (`risk.max_drawdown`) looks like a crash to the drawdown guard and would sell everything to USDC.
   Pause the bot (`/pause`) before moving money, then `/resume`.
 - `ensemble.btc_filter` (off): altcoins only when BTC's own trend is up.
   Compare before enabling:

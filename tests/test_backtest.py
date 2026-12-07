@@ -267,6 +267,21 @@ def test_ensemble_btc_filter_blocks_altcoins_when_btc_is_weak():
     assert w.sum() == 0 and "BTC filter" in reason
 
 
+def test_ensemble_exposure_multiplies_weights_without_leverage():
+    from bot.ensemble import EnsembleStrategy
+
+    def weights(**kw):
+        s = EnsembleStrategy(ens_cfg(**kw))
+        for i in range(10):
+            s.on_bar(np.array([100.0 * 1.03 ** i, 100.0 * 1.03 ** i, 100.0 * 0.98 ** i]))  # BTC, ETH up; SOL down
+        return s.target_weights()[0]
+
+    base, x2, x5 = weights(), weights(exposure=2.0), weights(exposure=5.0)
+    assert base[:2] == pytest.approx([1 / 3, 1 / 3]) and base[2] == 0
+    assert x2[:2] == pytest.approx([2 / 3 * 0.75, 2 / 3 * 0.75]) and x2.sum() == pytest.approx(1)
+    assert x5.sum() == pytest.approx(1) and x5[2] == 0
+
+
 def test_rotation_trailing_stop_sells_between_decisions():
     # Weekly decisions, so only the stop can sell ETH mid-week.
     cfg = rot_cfg(trailing_stop=0.10, decision_every_hours=168)

@@ -13,12 +13,13 @@
 #   strategy_type: jump, coins: [BTC]  (the "strategy" section below)
 #   -> +219%, max drawdown -34%, but only ~4 round trips per year.
 
-# FROZEN on 2026-12-03 for the paper-trading observation (4-6 weeks at least).
+# FROZEN on 2026-12-07 for the paper-trading observation (4-6 weeks at least).
 # Every change below restarts the observation from zero: the bot detects it
 # (state/freeze.json) and says so on Telegram. Last changes before the freeze:
-# TRX added on 2026-11-30, crypto/crypto routing on 2026-12-02. All the
-# variants tested since (see research/) were rejected: do not tune further.
-frozen_since: 2026-12-03
+# TRX added on 2026-11-30, crypto/crypto routing on 2026-12-02, aggressive
+# mode (exposure x2, drawdown guard -50%) on 2026-12-07. The other variants
+# tested (see research/) were rejected: do not tune further.
+frozen_since: 2026-12-07
 
 strategy_type: ensemble
 language: fr            # Telegram messages: en or fr (/lang in Telegram changes it)
@@ -38,8 +39,17 @@ ensemble:
   buffer: 0.02                       # ... by at least 2% to vote "yes"
   target_vol: 0.5                    # hold less of a coin when it gets too volatile
   rebalance_threshold: 0.16          # only trade when a gap exceeds 16% of the portfolio
-                                     # (= 0.8 / number of coins; must stay below 1 / number of coins)
+                                     # (= 0.8 / number of coins; must stay below exposure / number of coins)
   decision_every_hours: 24           # one decision per day, at midnight UTC
+  # Aggressive mode (2026-12-07, research/aggressive.py): every position x2,
+  # so each coin can reach 2/n of the portfolio (40% with 5 coins), using cash
+  # that would otherwise sit idle; never more than 100% in total, no leverage.
+  # Backtest (no SOL, median of 12 neighbouring settings): BTC/ETH/XRP/TRX
+  # 2019-2026 +1338% vs +866% (exposure 1); BTC/ETH/XRP 2018-2026 +520% vs
+  # +416%. Cost: max drawdown -56/-61% instead of -36/-39%, and bad years
+  # are much worse (2018: -45% vs -3%, 2022: -36% vs -10%). The extra return
+  # comes from more exposure, not from a better signal. 1 = the previous bot.
+  exposure: 2.0
 
 # "rotation" strategy (used only if strategy_type: rotation)
 rotation:
@@ -63,7 +73,9 @@ strategy:
   decision_every_hours: 24
 
 risk:
-  max_drawdown: 0.30    # -30% from the peak: everything to routing.cash (USDC) and pause the bot
+  max_drawdown: 0.50    # -50% from the peak: everything to routing.cash (USDC) and pause the bot.
+                        # Was 0.30: with exposure 2 it would fire in every bear market. With
+                        # 0.50 it fired 1-2 times over 2018-2026 and barely changed the return.
   # Per-coin emergency exit, checked every 30 min ("LUNA" protection): sell a
   # coin that falls emergency_drop from its high of the last 24 h, then block it.
   # null = off. Test first with: python -m scripts.sweep_emergency
