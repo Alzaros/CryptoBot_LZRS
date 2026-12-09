@@ -240,7 +240,7 @@ def run_backtest_weights(cfg: Config, opens: pd.DataFrame, closes: pd.DataFrame,
     if cfg.strategy_type == "rotation":
         strat_cls, thr, max_w = RotationStrategy, cfg.rotation.rebalance_threshold, 1 / cfg.rotation.top_n
     else:
-        strat_cls, thr, max_w = EnsembleStrategy, cfg.ensemble.rebalance_threshold, 1 / len(coins)
+        strat_cls, thr, max_w = EnsembleStrategy, cfg.ensemble.rebalance_threshold, min(1.0, cfg.ensemble.exposure / len(coins))
     if thr >= max_w:
         warnings.warn(
             f"rebalance_threshold={thr} >= {max_w:.0%}: no coin can exceed {max_w:.0%} of the "

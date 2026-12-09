@@ -14,7 +14,8 @@ Finer than all-or-nothing (100% BTC or 100% EUR):
    120%, only half the position is kept.
 
 3. The budget is split equally between the coins of the basket.
-   Target weight of a coin = (1 / n_coins) x score x volatility scale.
+   Target weight of a coin = (exposure / n_coins) x score x volatility scale,
+   scaled back so the total never exceeds 100% (no leverage).
    The rest stays in the cash asset (routing.cash, e.g. USDC).
 
 4. To avoid paying fees for nothing, we only rebalance when the gap between
@@ -83,7 +84,9 @@ class EnsembleStrategy:
             ann_vol = np.sqrt(self.var * 24 * 365)
             scale = np.clip(e.target_vol / np.maximum(ann_vol, 1e-9), 0, 1)
 
-        w = score * scale / n
+        w = score * scale / n * e.exposure
+        if w.sum() > 1:  # never more than the whole portfolio (no leverage)
+            w = w / w.sum()
         note = ""
         if e.btc_filter and "BTC" in coins:
             b = coins.index("BTC")

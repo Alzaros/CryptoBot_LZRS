@@ -73,8 +73,8 @@ class EnsembleConfig(BaseModel):
     target_vol: float | None = Field(None, gt=0)
     # Only rebalance when a position is more than X away from its target
     # (as a share of the portfolio). 0.15 = 15%.
-    # WARNING: each coin weighs at most 1/n_coins (25% with 4 coins), so this
-    # threshold must stay below 1/n_coins.
+    # WARNING: each coin weighs at most exposure/n_coins (25% with 4 coins and
+    # exposure 1), so this threshold must stay below that.
     rebalance_threshold: float = Field(0.15, gt=0, le=1)
     # Decision frequency (hours). The drawdown guard is still checked every bar.
     decision_every_hours: float = Field(4, gt=0)
@@ -83,6 +83,11 @@ class EnsembleConfig(BaseModel):
     # than BTC). Off by default: enable only after a backtest confirms it.
     btc_filter: bool = False
     btc_filter_min_score: float = Field(0.5, ge=0, le=1)
+    # Position multiplier: every target weight is multiplied by this (2 = each
+    # coin can reach 2/n_coins of the portfolio), using cash that would
+    # otherwise sit idle. The total is scaled back to 100% when it exceeds it
+    # (no leverage, no borrowing).
+    exposure: float = Field(1.0, gt=0)
 
 
 class RotationConfig(BaseModel):
