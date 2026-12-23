@@ -517,6 +517,8 @@ Back to paper: `MODE=paper` and restart.
   crash are cancelled before the next rebalance (orders placed by hand are
   never touched). A failed order does not stop the others: Telegram lists the
   failures and the rebalance is tried again at the next cycles (4 times).
+  A failed per-coin emergency sale is retried the same way, also after a
+  restart, and once more at each daily decision while the coin is blocked.
 - No hidden sale to EUR: when the cash asset is not EUR, the safety exits
   (drawdown guard, emergency exit, `/pause_eur`) sell to USDC like everything
   else. Only when no route to USDC exists (missing pair or price) does a
