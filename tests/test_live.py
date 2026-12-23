@@ -499,3 +499,81 @@ def test_weekly_report_on_monday_9am_paris_time(tmp_path):
     weekly = [m for m in sent if "Weekly report" in m]
     assert len(weekly) == 2 and all("🔬 cmp" in m for m in weekly)
     assert sent.count("chart") == 2
+
+
+def _bot_before_crash(tmp_path):
+    """Bot holding BTC and ETH, just before BTC falls 30% in 5 hours. Daily decisions from here."""
+    up = [100 * 1.001 ** i for i in range(48 * 10)]
+    crash = [up[-1] * (1 - 0.03 * k) for k in range(1, 11)]
+    closes = make_prices(up + crash + [crash[-1]] * 60)
+    closes["ETH"] = np.array(up + [up[-1]] * 70) * 0.05
+    bot = make_bot(tmp_path, closes, max_drawdown=0.9, emergency_drop=0.2)
+    bot.market.now_idx = len(up)
+    bot.warmup()
+    bot.market.advance()
+    bot.step()
+    assert bot.broker.p.qty["BTC"] > 0
+    bot.cfg.ensemble.decision_every_hours = 24
+    return bot, closes
+
+
+def _failing(bot, n_failures):
+    """The first n_failures rebalances fail like a Kraken error. Returns the reasons of every try."""
+    real, tries = bot.broker.rebalance, []
+
+    def rebalance(target, prices, reason, *a):
+        tries.append(reason)
+        if len(tries) <= n_failures:
+            bot.broker.last_errors = ["sell BTC/EUR: NetworkError"]
+            return []
+        bot.broker.last_errors = []
+        return real(target, prices, reason, *a)
+
+    bot.broker.rebalance = rebalance
+    return tries
+
+
+def _step_until(bot, condition, limit=40):
+    for i in range(limit):
+        bot.market.advance()
+        bot.step()
+        if condition():
+            return i
+    raise AssertionError("condition never met")
+
+
+def test_failed_emergency_sale_is_retried_at_the_next_cycle(tmp_path):
+    bot, _ = _bot_before_crash(tmp_path)
+    eth = bot.broker.p.qty["ETH"]
+    tries = _failing(bot, 2)
+    _step_until(bot, lambda: tries)
+    assert _step_until(bot, lambda: bot.broker.p.qty["BTC"] == 0) == 1  # 2 failures, sold at the 3rd cycle
+    assert len(tries) == 3 and all(r.startswith("emergency") for r in tries)  # allowed to use the EUR fallback
+    assert bot.broker.p.qty["ETH"] == eth  # the other coin is not touched
+    bot.market.advance()
+    bot.step()
+    assert len(tries) == 3  # done: no further order
+
+
+def test_failed_emergency_sale_is_retried_after_a_restart(tmp_path):
+    bot, closes = _bot_before_crash(tmp_path)
+    tries = _failing(bot, 1)
+    _step_until(bot, lambda: tries)
+    bot2 = make_bot(tmp_path, closes, every=24, max_drawdown=0.9, emergency_drop=0.2)
+    bot2.market.now_idx = bot.market.now_idx
+    bot2.warmup()
+    bot2.market.advance()
+    bot2.step()
+    assert bot2.broker.p.qty["BTC"] == 0 and bot2.broker.p.qty["ETH"] > 0
+
+
+def test_given_up_emergency_sale_is_tried_again_at_the_daily_decision(tmp_path):
+    bot, _ = _bot_before_crash(tmp_path)
+    bot.strategy.threshold = 0.99  # the position is too small for the normal rebalance to sell it
+    tries = _failing(bot, bot.MAX_RETRIES + 1)
+    _step_until(bot, lambda: len(tries) == bot.MAX_RETRIES + 1)
+    bot.market.advance()
+    bot.step()
+    assert len(tries) == bot.MAX_RETRIES + 1 and bot.broker.p.qty["BTC"] > 0  # given up for now
+    _step_until(bot, lambda: bot.broker.p.qty["BTC"] == 0)
+    assert bot.last_bar.hour == 23 and bot.last_bar.minute == 30  # at the midnight decision

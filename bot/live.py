@@ -227,6 +227,7 @@ class Bot:
         # tried again at the next cycles instead of waiting a whole day.
         self._pending_decision = False
         self._failed_trades = 0
+        self._emergency_retry: list[int] = []  # coins whose emergency sale failed: tried again every cycle
 
     @property
     def mode(self) -> str:
@@ -259,6 +260,7 @@ class Bot:
             except Exception:  # noqa: BLE001 - fall back to EUR pairs only
                 log.warning("Could not load Kraken pairs: every order goes through EUR")
         self._update_extra_prices()
+        self._emergency_retry = self._unsold_blocked()  # an emergency sale cut short by a restart
         log.info("Warmup done: %d daily + %d 30-min bars, ready=%s", len(daily), len(bars), self.strategy.ready)
 
     # --- One cycle -----------------------------------------------------------
@@ -289,6 +291,8 @@ class Bot:
             self._pending_decision, self._failed_trades = True, 0
         self._update_extra_prices()
         self._reconcile(now)
+        if decision_due:  # emergency sales given up earlier get a new round of tries
+            self._emergency_retry = self._unsold_blocked()
         try:
             fills = self._decide(now, self._pending_decision)
         finally:  # even if an order failed half-way: the bot's own orders are not a mismatch
@@ -405,12 +409,20 @@ class Bot:
         current = self.broker.weights(self.prices)
         hit = self.emergency.check(current, bar_close)
         if hit:
-            target = current.copy()
-            target[hit] = 0.0
             reason = self.emergency.reason(hit)
             self.notify.send(t("🚨 {reason}.\nSelling to {cash} now; the other coins are kept.",
                                reason=reason[0].upper() + reason[1:], cash=self.cfg.routing.cash))
-            fills = self._trade(target, reason, now)
+            self._failed_trades = 0
+            fills = self._emergency_sell(sorted({*hit, *self._emergency_retry}), current, reason, now)
+            self.broker.save()
+            return fills
+
+        # An emergency sale that failed: try again, the coin is still falling.
+        # (check() above ignores it, because a coin is blocked as soon as it is hit.)
+        retry = [i for i in self._emergency_retry if self.emergency.is_blocked(i, bar_close) and current[i] > 0.001]
+        if retry:
+            fills = self._emergency_sell(retry, current, "emergency exit (retry): "
+                                         + ", ".join(coins[i] for i in retry), now)
             self.broker.save()
             return fills
 
@@ -436,6 +448,24 @@ class Bot:
 
         self.broker.save()
         return fills
+
+    def _emergency_sell(self, hit: list[int], current: np.ndarray, reason: str, now: pd.Timestamp) -> list:
+        """Sell these coins only. On an order error, they are kept for the next cycles."""
+        target = current.copy()
+        target[hit] = 0.0
+        self._emergency_retry = hit  # kept if _trade itself raises
+        fills = self._trade(target, reason, now)
+        if self._failed_trades == 0 or self._failed_trades > self.MAX_RETRIES:
+            self._emergency_retry = []  # sold (or given up until the next decision)
+        return fills
+
+    def _unsold_blocked(self) -> list[int]:
+        """Coins blocked by an emergency exit but still held (sale failed), above the minimum order."""
+        if self.last_bar is None or not self.emergency.enabled:
+            return []
+        bar_close = self.last_bar + pd.Timedelta(hours=self.cfg.bar_hours)
+        return [i for i, c in enumerate(self.cfg.coins) if self.emergency.is_blocked(i, bar_close)
+                and self.broker.balance(c) * self.prices.get(c, 0.0) >= self.broker.min_order_eur]
 
     def _after_cycle(self, now: pd.Timestamp) -> None:
         """Equity history, heartbeat, daily summary and weekly report."""
